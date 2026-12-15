@@ -1,0 +1,32 @@
+name: "OpenOwnGateway"
+description: "Clean-room OpenWebNet <-> SCSGate gateway, HomeTouch 3488 bridge & Web GUI Studio"
+version: "1.0.0"
+slug: "openowngateway"
+url: "https://github.com/vincyt28t/OpenOwnGateway"
+image: "ghcr.io/vincyt28t/openowngateway"
+init: false
+arch:
+  - amd64
+  - aarch64
+  - armv7
+host_network: true
+uart: true
+usb: true
+homeassistant_api: true
+ingress: true
+ingress_port: 8088
+panel_icon: "mdi:home-automation"
+panel_title: "OpenOwnGateway"
+webui: "http://[HOST]:[PORT:8088]/"
+map:
+  - homeassistant_config:rw
+options:
+  config_file: "/homeassistant/openowngateway/config.yaml"
+  serial_device: "/dev/ttyUSB0"
+  dry_run: false
+  verbose: false
+schema:
+  config_file: str
+  serial_device: "device(subsystem=tty)?"
+  dry_run: bool
+  verbose: bool

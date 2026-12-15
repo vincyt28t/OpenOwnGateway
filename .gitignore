@@ -1,0 +1,30 @@
+# Binari e artefatti di build
+openowngateway
+OpenOwnGateway.exe
+own_scsgate_gateway
+own_scsgate_gateway.exe
+own_scsgate_gateway_static.exe
+test_gateway
+test_gateway.exe
+test_gateway_asan
+test_roundtrip_stress
+test_roundtrip_stress.exe
+*.o
+*.exe
+*.plist
+
+# File locali sensibili e configurazioni personali (solo nella root)
+/config.yaml
+/ha_token.txt
+*.pem
+*.key
+*.crt
+*pwd*.txt
+*password*.txt
+.env
+
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

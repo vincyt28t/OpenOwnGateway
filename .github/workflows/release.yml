@@ -1,0 +1,101 @@
+name: Build, Test & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test-linux:
+    name: Build & Test (Linux x64 + ASan/UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc make libssl-dev python3
+      - name: Build & run tests
+        run: make -B all test asan
+      - name: Upload Linux amd64 binary
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cp openowngateway openowngateway-linux-amd64
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: openowngateway-linux-amd64
+          path: openowngateway-linux-amd64
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-openssl
+            make
+      - name: Build Windows binary
+        shell: msys2 {0}
+        run: make windows MINGW_CC=gcc
+      - name: Rename Windows artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: Copy-Item OpenOwnGateway.exe openowngateway-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: openowngateway-windows-amd64
+          path: openowngateway-windows-amd64.exe
+
+  docker-ha-addon:
+    name: Build Multi-Arch Docker & HA Add-on Image
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract version without v prefix
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ha_addon/Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/openowngateway:${{ steps.ver.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/openowngateway:${{ github.ref_name }}
+            ghcr.io/${{ github.repository_owner }}/openowngateway:latest
+
+  release:
+    name: Create GitHub Release
+    needs: [ test-linux, build-windows, docker-ha-addon ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: openowngateway-*
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

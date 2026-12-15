@@ -1,0 +1,145 @@
+# ==============================================================================
+# OpenOwnGateway — File di Configurazione di Esempio
+# Copia questo file in config.yaml e personalizzalo.
+# NON pubblicare mai il tuo config.yaml reale se contiene password o token!
+# ==============================================================================
+
+gateway:
+  # Indirizzo IP su cui ascolta il server OpenWebNet TCP.
+  # "127.0.0.1" (solo locale, non richiede password) oppure "0.0.0.0" (tutta la LAN, richiede password).
+  bind: "0.0.0.0"
+
+  # Porta TCP OpenWebNet standard (default: 20000).
+  port: 20000
+
+  # Password alfanumerica (1..30 caratteri) per autenticazione *98*2##.
+  # Su Linux è consigliato usare password_file al posto di password in chiaro.
+  password: "changeme123"
+  # password_file: "/etc/openowngateway/own_pwd.txt"
+
+  # Porta seriale del modulo SCSGate (es. "COM3" su Windows, "/dev/ttyUSB0" su Linux/HA).
+  serial_device: "/dev/ttyUSB0"
+
+  # true = avvia senza hardware fisico (stampa i frame SCS invece di inviarli su seriale).
+  dry_run: false
+
+  # true = log dettagliato di tutti i frame OpenWebNet e SCS.
+  verbose: false
+
+  # Numero massimo di client TCP OpenWebNet contemporanei (opzionale).
+  max_clients: 16
+
+  # Log dei frame/comandi sconosciuti per facilitare il debug e le segnalazioni.
+  unknown_log: false
+  # unknown_log_path: "unknown_frames.log"
+
+web_gui:
+  # Abilita la Web GUI Studio integrata (anche come pannello Ingress in Home Assistant).
+  enabled: true
+  port: 8088
+  # Password opzionale per proteggere l'accesso alla Web GUI (lascia vuoto per disabilitare).
+  password: ""
+
+homeassistant:
+  # Configurazione opzionale per sincronizzare Allarme, Media Player o entità tra HA e HomeTouch 3488.
+  url: "http://192.168.1.100:8123"
+  # Usa token_file (consigliato) oppure token (Long-Lived Access Token di HA).
+  # token_file: "/config/openowngateway/ha_token.txt"
+  token: ""
+  # Intervallo di polling REST verso Home Assistant in secondi (default: 2).
+  poll_sec: 2
+
+hometouch:
+  # Modulo opzionale e separato dal gateway OpenWebNet: emula un server Eliot/MHS1
+  # (HTTPS/WSS porta 8080 + mDNS) per collegare un pannello BTicino HomeTouch 3488.
+  enabled: true
+  port: 8080
+  installer_code: "123456"
+  device_id: "000139c1"
+  firmware_version: "3.87.13"
+  plant_name: "Casa"
+  # Annuncio mDNS (_netcom._tcp.local. porta 5353) per discovery automatico da HomeTouch.
+  mdns: true
+  max_clients: 8
+  # Certificati TLS opzionali (se omessi, vengono generati automaticamente in memoria).
+  # tls_cert: "/config/openowngateway/cert.pem"
+  # tls_key: "/config/openowngateway/key.pem"
+
+  floors:
+    - id: "floor_0"
+      name: "Piano Terra"
+      number: 0
+
+  rooms:
+    - id: "room_living"
+      name: "Soggiorno"
+      floor_id: "floor_0"
+
+  devices:
+    - id: "light_living"
+      name: "Luce Soggiorno"
+      device: "light"            # light | automation | thermostat | energy | player | scene
+      type: "Light ON/OFF"       # Light ON/OFF | Light Dimmer | Shutter | ThermostatStandAlone | Energy Meter | Energy Central Unit | Player
+      address: "11"              # Indirizzo SCS (es. "11", "0013", "21")
+      room_id: "room_living"
+      # ha_entity: "light.soggiorno"   # Opzionale: entità HA associata
+
+    - id: "shutter_living"
+      name: "Tapparella Soggiorno"
+      device: "automation"
+      type: "Shutter"
+      address: "21"
+      room_id: "room_living"
+
+    - id: "thermo_living"
+      name: "Termostato Soggiorno"
+      device: "thermostat"
+      type: "ThermostatStandAlone"
+      address: "1"
+      room_id: "room_living"
+
+    - id: "energy_main"
+      name: "Contatore Generale"
+      device: "energy"
+      type: "Energy Meter"
+      address: "52"
+      room_id: "room_living"
+
+    - id: "player_living"
+      name: "Musica Soggiorno"
+      device: "player"
+      type: "Player"
+      address: "1"
+      room_id: "room_living"
+      ha_entity: "media_player.soggiorno"   # Entità media_player di Home Assistant
+
+  scenes:
+    - id: "scene_out"
+      name: "Esco di casa"
+      address: "1"
+      own_cmd: "*15*01*11##"    # Comando OWN opzionale eseguito allo scatto dello scenario
+
+  alarm:
+    enabled: false
+    pin: "1234"
+    central_unit:
+      id: "cu_main"
+      name: "Centrale Allarme"
+      ha_entity: "alarm_control_panel.casa"
+      # power_entity: "binary_sensor.allarme_rete"
+      # battery_entity: "binary_sensor.allarme_batteria"
+      # battery_level_entity: "sensor.allarme_batteria"
+      # gsm_entity: "binary_sensor.allarme_gsm"
+    partitions:
+      - id: "part_1"
+        name: "Zona Giorno"
+        ha_entity: "alarm_control_panel.zona_giorno"
+        # alarm_entity: "binary_sensor.allarme_zona_giorno"
+    sensors:
+      - id: "sens_front_door"
+        name: "Porta Ingresso"
+        ha_entity: "binary_sensor.porta_ingresso"
+        # problem_entity: "binary_sensor.porta_ingresso_tamper"
+        # battery_entity: "binary_sensor.porta_ingresso_batteria"
+        # battery_level_entity: "sensor.porta_ingresso_livello_batteria"
+        # bypass_entity: "switch.porta_ingresso_bypass"
