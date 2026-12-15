@@ -171,3 +171,10 @@ openowngateway [-c <config.yaml>] [-b <bind_ip>] [-p <port>] [-P <pwd> | -F <pwd
 ## Appendice — Contesto Tecnico di Origine (Estate–Dicembre 2026)
 
 Il progetto nasce dal blocco artificiale rilevato su un gateway **BTicino F460** reale: la porta `:20000` era attiva per la diagnostica (`WHO=1001`), mentre tutti i comandi di automazione, clima ed energia venivano rifiutati tramite una semplice riga di configurazione (`BlockWho=0,1,2,9,4,14,15,18,22,29` in `/home/bticino/cfg/openserver`). Il protocollo OpenWebNet è quindi già pienamente integrato nel server BTicino (e usato internamente dallo stesso ecosistema ufficiale), ma viene deliberatamente castrato via software lato utente. L'analisi comparata dei firmware (`F460`, `F461`, `F455` in Renode/Ghidra, `MH201`, `MH202`, `MHS1`), passata prima per il rehosting AArch64 di `F461` su Raspberry Pi 3 e per il prototipo BYOF (`f461_scsgate_own_gateway`), ha richiesto mesi di lavoro fino alla riscrittura completa *clean-room* in C11 puro senza binari proprietari BTicino — rendendo di fatto superflui e pienamente sostituibili i gateway originali sull'impianto.
+
+
+
+
+
+
+BTicino, MyHOME e OpenWebNet sono marchi registrati di BTicino S.p.A. / Legrand Group. Questo progetto è indipendente e non affiliato né approvato da BTicino o Legrand.
