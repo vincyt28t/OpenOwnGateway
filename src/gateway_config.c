@@ -55,7 +55,7 @@ void gateway_config_init_defaults(gateway_config_t *cfg) {
     safe_copy(cfg->ht.plant_name, sizeof(cfg->ht.plant_name), "Home");
     cfg->ht.mdns = true;
     cfg->ha.poll_sec = 2;
-    safe_copy(cfg->ht.alarm.name, sizeof(cfg->ht.alarm.name), "Allarme");
+    safe_copy(cfg->ht.alarm.name, sizeof(cfg->ht.alarm.name), "Alarm");
 }
 
 static void strip_comment_and_trim(char *line) {

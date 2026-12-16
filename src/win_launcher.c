@@ -101,14 +101,14 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)st);
             st->hwnd = hwnd;
 
-            HWND lbl1 = CreateWindowExA(0, "STATIC", "File config.yaml:", WS_CHILD | WS_VISIBLE,
+            HWND lbl1 = CreateWindowExA(0, "STATIC", "config.yaml file:", WS_CHILD | WS_VISIBLE,
                 16, 16, 120, 20, hwnd, NULL, NULL, NULL);
             st->ed_cfg = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
                 16, 38, 320, 24, hwnd, (HMENU)IDC_CFG_PATH, NULL, NULL);
-            HWND btn_br = CreateWindowExA(0, "BUTTON", "Sfoglia...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            HWND btn_br = CreateWindowExA(0, "BUTTON", "Browse...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 344, 37, 86, 26, hwnd, (HMENU)IDC_BTN_BROWSE, NULL, NULL);
 
-            HWND lbl2 = CreateWindowExA(0, "STATIC", "Porta Seriale SCSGate (COM):", WS_CHILD | WS_VISIBLE,
+            HWND lbl2 = CreateWindowExA(0, "STATIC", "SCSGate Serial Port (COM):", WS_CHILD | WS_VISIBLE,
                 16, 74, 200, 20, hwnd, NULL, NULL, NULL);
             st->cb_com = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | WS_VSCROLL,
                 16, 96, 200, 140, hwnd, (HMENU)IDC_COMBO_COM, NULL, NULL);
@@ -118,27 +118,27 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             st->ed_bind = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
                 230, 96, 200, 24, hwnd, (HMENU)IDC_BIND_IP, NULL, NULL);
 
-            HWND lbl4 = CreateWindowExA(0, "STATIC", "Porta OWN:", WS_CHILD | WS_VISIBLE,
+            HWND lbl4 = CreateWindowExA(0, "STATIC", "OWN Port:", WS_CHILD | WS_VISIBLE,
                 16, 134, 95, 20, hwnd, NULL, NULL, NULL);
             st->ed_own = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_NUMBER,
                 16, 156, 95, 24, hwnd, (HMENU)IDC_PORT_OWN, NULL, NULL);
 
-            HWND lbl5 = CreateWindowExA(0, "STATIC", "Porta Web GUI:", WS_CHILD | WS_VISIBLE,
+            HWND lbl5 = CreateWindowExA(0, "STATIC", "Web GUI Port:", WS_CHILD | WS_VISIBLE,
                 125, 134, 110, 20, hwnd, NULL, NULL, NULL);
             st->ed_web = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_NUMBER,
                 125, 156, 95, 24, hwnd, (HMENU)IDC_PORT_WEB, NULL, NULL);
 
-            st->chk_dry = CreateWindowExA(0, "BUTTON", "Dry-Run (senza hardware SCSGate)",
+            st->chk_dry = CreateWindowExA(0, "BUTTON", "Dry-Run (without SCSGate hardware)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 16, 194, 300, 22, hwnd, (HMENU)IDC_CHK_DRYRUN, NULL, NULL);
-            st->chk_verb = CreateWindowExA(0, "BUTTON", "Verbose (log dettagliato OWN/SCS)",
+            st->chk_verb = CreateWindowExA(0, "BUTTON", "Verbose (detailed OWN/SCS log)",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 16, 220, 300, 22, hwnd, (HMENU)IDC_CHK_VERBOSE, NULL, NULL);
-            st->chk_browser = CreateWindowExA(0, "BUTTON", "Apri Web GUI nel browser all'avvio",
+            st->chk_browser = CreateWindowExA(0, "BUTTON", "Open Web GUI in browser at startup",
                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 16, 246, 300, 22, hwnd, (HMENU)IDC_CHK_BROWSER, NULL, NULL);
             SendMessageA(st->chk_browser, BM_SETCHECK, BST_CHECKED, 0);
 
-            HWND btn_ok = CreateWindowExA(0, "BUTTON", "Avvia Gateway", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            HWND btn_ok = CreateWindowExA(0, "BUTTON", "Start Gateway", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                 220, 286, 120, 30, hwnd, (HMENU)IDC_BTN_START, NULL, NULL);
-            HWND btn_no = CreateWindowExA(0, "BUTTON", "Annulla", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            HWND btn_no = CreateWindowExA(0, "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 348, 286, 82, 30, hwnd, (HMENU)IDC_BTN_CANCEL, NULL, NULL);
 
             HWND ctrls[] = {lbl1, st->ed_cfg, btn_br, lbl2, st->cb_com, lbl3, st->ed_bind,
@@ -171,7 +171,7 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                         safe_copy_w(st->cfg_path, st->cfg_path_cap, file_buf);
                         apply_cfg_to_controls(st);
                     } else {
-                        MessageBoxA(hwnd, err[0] ? err : "Errore lettura YAML", "Configurazione", MB_ICONERROR);
+                        MessageBoxA(hwnd, err[0] ? err : "YAML read error", "Configuration", MB_ICONERROR);
                     }
                 }
             } else if (id == IDC_BTN_START && st) {
@@ -182,7 +182,7 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                     gateway_config_t tmp;
                     gateway_config_init_defaults(&tmp);
                     if (!gateway_config_load_yaml(&tmp, path_buf, err, sizeof(err))) {
-                        MessageBoxA(hwnd, err[0] ? err : "Impossibile caricare config.yaml", "Errore", MB_ICONERROR);
+                        MessageBoxA(hwnd, err[0] ? err : "Unable to load config.yaml", "Error", MB_ICONERROR);
                         return 0;
                     }
                     *st->cfg = tmp;
@@ -260,7 +260,7 @@ bool win_launcher_show_dialog(gateway_config_t *cfg, char *config_path_out,
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
     int w = 456, h = 368;
-    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "OWN-SCSGate Gateway - Avvio",
+    HWND hwnd = CreateWindowExA(0, wc.lpszClassName, "OpenOwnGateway - Launcher",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         (sw - w) / 2, (sh - h) / 2, w, h, NULL, NULL, wc.hInstance, &st);
     if (!hwnd) return false;
@@ -356,7 +356,7 @@ void win_launcher_show_running_window(uint16_t web_port, const char *bind_ip,
 }
 
 void win_launcher_error_box(const char *title, const char *msg) {
-    MessageBoxA(NULL, msg ? msg : "Errore sconosciuto", title ? title : "OWN-SCSGate", MB_ICONERROR | MB_OK);
+    MessageBoxA(NULL, msg ? msg : "Unknown error", title ? title : "OpenOwnGateway", MB_ICONERROR | MB_OK);
 }
 #else
 bool win_launcher_show_dialog(gateway_config_t *cfg, char *config_path_out,

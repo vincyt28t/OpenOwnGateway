@@ -733,17 +733,20 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             uint8_t m = (uint8_t)(arg & 0x0F);
             if (m != 0) {
                 size_t pos = 0;
-                if (m & 0x01) {
+                if ((m & 0x01) && pos < out_cap) {
                     int n = snprintf(out_own + pos, out_cap - pos, "*5*15*#%u##", z);
-                    if (n > 0) pos += (size_t)n;
+                    if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                    else if (n >= (int)(out_cap - pos)) pos = out_cap;
                 }
                 if ((m & 0x06) && pos < out_cap) {
                     int n = snprintf(out_own + pos, out_cap - pos, "*5*16*#%u##", z);
-                    if (n > 0) pos += (size_t)n;
+                    if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                    else if (n >= (int)(out_cap - pos)) pos = out_cap;
                 }
                 if ((m & 0x08) && pos < out_cap) {
                     int n = snprintf(out_own + pos, out_cap - pos, "*5*17*#%u##", z);
-                    if (n > 0) pos += (size_t)n;
+                    if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                    else if (n >= (int)(out_cap - pos)) pos = out_cap;
                 }
                 return pos > 0;
             }
@@ -753,12 +756,14 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             if (arg & 0x08) {
                 int n = snprintf(out_own + pos, out_cap - pos, "*5*1*0##*5*%d*0##",
                                  (arg & 0x02) ? 8 : 9);
-                if (n > 0) pos += (size_t)n;
+                if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                else if (n >= (int)(out_cap - pos)) pos = out_cap;
             }
             for (unsigned z = 1; z <= 4 && pos < out_cap; ++z) {
                 int what_z = (arg & (1U << (z + 3))) ? 18 : 11;
                 int n = snprintf(out_own + pos, out_cap - pos, "*5*%d*#%u##", what_z, z);
-                if (n > 0) pos += (size_t)n;
+                if (n < 0 || (size_t)n >= out_cap - pos) break;
+                pos += (size_t)n;
             }
             return pos > 0;
         }

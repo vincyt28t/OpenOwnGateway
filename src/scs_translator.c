@@ -451,7 +451,8 @@ static bool who3_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
                 for (int z = 1; z <= 8 && pos < out_cap; ++z) {
                     int st = (arg >> (z - 1)) & 1;
                     int w = snprintf(out_own + pos, out_cap - pos, "*3*%d*#%d##", st, z);
-                    if (w > 0) pos += (size_t)w;
+                    if (w < 0 || (size_t)w >= out_cap - pos) break;
+                    pos += (size_t)w;
                 }
             }
             ctx->who3.active = false;

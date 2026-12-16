@@ -606,8 +606,11 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
             char *sl = strrchr(ulog, '/');
             char *bs = strrchr(ulog, '\\');
             char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
-            if (sep) strcpy(sep + 1, "unknown_frames.log");
-            else snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            if (sep && (size_t)(ulog + sizeof(ulog) - (sep + 1)) >= sizeof("unknown_frames.log")) {
+                snprintf(sep + 1, (size_t)(ulog + sizeof(ulog) - (sep + 1)), "unknown_frames.log");
+            } else {
+                snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            }
         } else {
             snprintf(ulog, sizeof(ulog), "unknown_frames.log");
         }
@@ -852,8 +855,11 @@ static void handle_http_request(wg_client_t *c, const char *method, const char *
             char *sl = strrchr(ulog, '/');
             char *bs = strrchr(ulog, '\\');
             char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
-            if (sep) strcpy(sep + 1, "unknown_frames.log");
-            else snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            if (sep && (size_t)(ulog + sizeof(ulog) - (sep + 1)) >= sizeof("unknown_frames.log")) {
+                snprintf(sep + 1, (size_t)(ulog + sizeof(ulog) - (sep + 1)), "unknown_frames.log");
+            } else {
+                snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            }
         }
         FILE *uf = fopen(ulog, "rb");
         char *buf = NULL;

@@ -159,6 +159,7 @@ static bool serial_open_port(scsgate_t *dev) {
         dev->h = INVALID_HANDLE_VALUE;
         return false;
     }
+    (void)PurgeComm(dev->h, PURGE_RXCLEAR | PURGE_TXCLEAR);
     return true;
 #else
     dev->fd = open(dev->port_name, O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -242,9 +243,13 @@ void scsgate_close(scsgate_t *dev) {
 
 static bool send_cmd_expect_k(scsgate_t *dev, const uint8_t *cmd, size_t len) {
     if (serial_write_all(dev, cmd, len) != 0) return false;
-    uint8_t ack = 0;
-    if (!serial_read_byte_timeout(dev, &ack, 250)) return false;
-    return ack == 'k';
+    for (int i = 0; i < 8; ++i) {
+        uint8_t ack = 0;
+        if (!serial_read_byte_timeout(dev, &ack, (i == 0) ? 250 : 40)) return false;
+        if (ack == 'k') return true;
+        if (ack == 'E') return false;
+    }
+    return false;
 }
 
 bool scsgate_init(scsgate_t *dev) {

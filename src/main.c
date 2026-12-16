@@ -226,7 +226,7 @@ int main(int argc, char **argv) {
 
     if (!is_loopback_ip(bind_ip) && (!password || password[0] == '\0')) {
         fprintf(stderr, "Security error: binding to non-loopback IP (%s) requires -P or -F password\n", bind_ip);
-        if (gui_mode) win_launcher_error_box("Errore Sicurezza", "Il bind su IP non-loopback richiede una password OWN in config.yaml.");
+        if (gui_mode) win_launcher_error_box("Security Error", "Binding to a non-loopback IP requires an OWN password in config.yaml.");
         return 1;
     }
 
@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
     if (!dry_run) {
         if (!serial_dev) {
             fprintf(stderr, "Specify -d <serial_device> or --dry-run\n");
-            if (gui_mode) win_launcher_error_box("Errore Seriale", "Specifica una porta COM valida o attiva Dry-Run.");
+            if (gui_mode) win_launcher_error_box("Serial Error", "Specify a valid COM port or enable Dry-Run.");
             return 1;
         }
         dev = scsgate_open(serial_dev);
@@ -242,8 +242,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Failed to initialize SCSGate on %s\n", serial_dev);
             if (gui_mode) {
                 char msg[512];
-                snprintf(msg, sizeof(msg), "Impossibile inizializzare SCSGate su %s.\nVerifica che l'adattatore sia collegato o attiva Dry-Run.", serial_dev);
-                win_launcher_error_box("Errore SCSGate", msg);
+                snprintf(msg, sizeof(msg), "Unable to initialize SCSGate on %s.\nVerify that the adapter is connected or enable Dry-Run.", serial_dev);
+                win_launcher_error_box("SCSGate Error", msg);
             }
             scsgate_close(dev);
             return 1;
@@ -251,13 +251,13 @@ int main(int argc, char **argv) {
     }
 
     if (cfg.ht.enabled && hometouch_server_start(&cfg, bind_ip, verbose) != 0) {
-        if (gui_mode) win_launcher_error_box("Errore HomeTouch", "Impossibile avviare il server HomeTouch HTTPS/WSS.");
+        if (gui_mode) win_launcher_error_box("HomeTouch Error", "Unable to start HomeTouch HTTPS/WSS server.");
         scsgate_close(dev);
         return 1;
     }
 
     if (cfg.web_gui.enabled && web_gui_start(&cfg, bind_ip) != 0) {
-        if (gui_mode) win_launcher_error_box("Errore Web GUI", "Impossibile avviare la Web GUI sulla porta configurata.");
+        if (gui_mode) win_launcher_error_box("Web GUI Error", "Unable to start Web GUI on the configured port.");
         hometouch_server_stop();
         scsgate_close(dev);
         return 1;
@@ -274,8 +274,11 @@ int main(int argc, char **argv) {
             char *sl = strrchr(ulog, '/');
             char *bs = strrchr(ulog, '\\');
             char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
-            if (sep) strcpy(sep + 1, "unknown_frames.log");
-            else snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            if (sep && (size_t)(ulog + sizeof(ulog) - (sep + 1)) >= sizeof("unknown_frames.log")) {
+                snprintf(sep + 1, (size_t)(ulog + sizeof(ulog) - (sep + 1)), "unknown_frames.log");
+            } else {
+                snprintf(ulog, sizeof(ulog), "unknown_frames.log");
+            }
         } else {
             snprintf(ulog, sizeof(ulog), "unknown_frames.log");
         }

@@ -1,14 +1,14 @@
 # OpenOwnGateway — Home Assistant Add-on
 
-Add-on ufficiale del repository **OpenOwnGateway** per eseguire il gateway OpenWebNet ↔ SCSGate, il bridge HomeTouch 3488 e la Web GUI Studio direttamente dentro Home Assistant OS / Supervised.
+Official **OpenOwnGateway** repository add-on to run the OpenWebNet ↔ SCSGate gateway, the HomeTouch 3488 bridge, and Web GUI Studio directly inside Home Assistant OS / Supervised.
 
-> **Stato sperimentale:** Questo add-on è nelle fasi iniziali di sviluppo. Alcuni `WHO` e dispositivi SCS fisici non sono ancora stati testati su hardware reale: se riscontri anomalie, attiva `verbose: true` nelle opzioni e apri una Issue su GitHub allegando i log.
+> **Experimental Status:** This add-on is in early development. Some `WHO` categories and physical SCS devices have not yet been tested on real hardware: if you encounter issues, enable `verbose: true` in the options and open a GitHub Issue with the logs.
 
-## Installazione in Home Assistant
+## Installation in Home Assistant
 
-1. Vai in **Impostazioni → Componenti aggiuntivi → Raccolta componenti aggiuntivi**.
-2. Clicca sul menu in alto a destra (**⋮**) → **Repository**.
-3. Aggiungi l'URL del repository GitHub:
+1. Go to **Settings → Add-ons → Add-on Store**.
+2. Click the top-right menu (**⋮**) → **Repositories**.
+3. Add the GitHub repository URL:
    `https://github.com/vincyt28t/OpenOwnGateway`
-4. Cerca **OpenOwnGateway**, installalo e imposta la porta seriale del tuo modulo SCSGate (es. `/dev/ttyUSB0`).
-5. Al primo avvio verrà creato automaticamente `openowngateway/config.yaml` nella cartella `/config` di Home Assistant (vista dall'add-on come `/homeassistant/openowngateway/config.yaml`), che potrai personalizzare secondo necessità.
+4. Search for **OpenOwnGateway**, install it, and configure your SCSGate serial port (e.g., `/dev/ttyUSB0`).
+5. On first startup, `openowngateway/config.yaml` will be automatically created in Home Assistant's `/config` directory (seen by the add-on as `/homeassistant/openowngateway/config.yaml`), which you can customize as needed.

@@ -740,6 +740,7 @@ static bool scs_is_bus_request(const scs_frame_t *f) {
         uint8_t des1 = f->bytes[1];
         uint8_t sys_lo = (uint8_t)(f->bytes[3] & 0x0F);
         uint8_t loc1 = f->bytes[4];
+        if ((des1 == 0xEC || des1 == 0xE4) && f->bytes[7] == 0x15 && f->bytes[8] == 0x00) return true;
         if (loc1 == 0x33 || loc1 == 0x43) return true;
         if ((des1 == 0xD1 || des1 == 0xD2) && (loc1 == 0x42 || (des1 == 0xD1 && loc1 == 0x32)) &&
             f->bytes[5] >= 0x80 && f->bytes[5] <= 0x8F) return true;
