@@ -4,7 +4,7 @@ Questo documento traccia lo stato **reale e dimostrabile** di ogni `WHO` nel per
 - **Implementato**: `TX` (`own_to_scs`) e/o `RX` (`scs_to_own` / `scs_to_own_ctx`) presenti nei traduttori e collegati al dispatcher.
 - **Vettore indipendente**: verificato con golden vector da specifica OpenWebNet / firmware estratti (`F461` / `MH202` / `bt_*` / `libplug_*` / `libdiag`) in `tests/test_gateway.c` (più stress suite deterministica `tests/test_roundtrip_stress.c`).
 - **Verificato end-to-end (simulatore PTY/TCP)**: verificato su binario reale `own_scsgate_gateway` via TCP + HMAC + simulatore seriale PTY (`tests/test_tcp_hmac.py`, `tests/test_pty_scsgate.py`).
-- **Hardware reale**: bus SCS fisico (**nessun WHO verificato su hardware reale in questo ambiente di test privo di bus SCS**).
+- **Hardware reale**: testato su bus SCS fisico.
 
 ## Legenda Stati
 - **Non censito**: non ancora analizzato.
