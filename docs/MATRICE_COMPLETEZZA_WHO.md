@@ -52,15 +52,15 @@ This document tracks the **actual, verifiable** status of every `WHO` category w
 
 | WHO / Feature | Category | Status | Justification |
 | :---: | :--- | :--- | :--- |
-| **7** | Multimedia / Video Intercom IP & Cameras | Out of scope | IP/RTSP/SIP A/V streaming protocol, not carried over the 2-wire SCS bus (`SCSGate`). |
-| **10** | Legacy / Deprecated Auxiliary | Out of scope | Deprecated/unused in F461/MH202 (`EN_SYSTEM`), superseded by `WHO=9` (Auxiliaries) and `WHO=5` (Alarm). |
-| **11** | Legacy Telephony | Out of scope | Legacy PSTN/telephony category absent from F461/MH202 SCS bus translators. |
-| **12** | Legacy Intercom / Service | Out of scope | Legacy service category absent from F461/MH202 SCS bus translators. |
-| **19** | Legacy Alarm / Special | Out of scope | Superseded by `WHO=5` (Burglar Alarm); absent from F461/MH202 SCS translators. |
-| **23** | Access Control / Special | Out of scope | Absent from F461/MH202 SCS translators and not used in standard MyHOME SCS bus installations. |
-| **24** | DALI Lighting Management | Out of scope | DALI commissioning/control in F461 is handled via `WHO=1001` (`100..104`) and `WHO=1`, not as a standalone `WHO=24` category. |
-| **26** | ZigBee / Wireless (Runtime) | Out of scope | Wireless/off-SCS-bus category; absent from F461/MH202 SCS bus translators. |
-| **27** | ZigBee / Wireless (Extended) | Out of scope | Runtime `WHO=27` is off-SCS-bus (`SCS_SYS=0x05` is supported for `WHO=1027` diagnostics/config). |
+| **7** | Multimedia / Video Door Entry Camera (`F453AV`) | Out of scope | Official `WHO_7.pdf` (`OWN_Intro_ENG.pdf`, `F453AV`, `bt_av_media`, cam `4000-5000`); handles IP/coax A/V camera streaming & PTZ (`WHAT 0/9/120..151`), not 2-wire SCS bus actuators (`libopenscs` / `libwhere` have no `WHO=7` SCS translator). |
+| **10** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so` (`OPN_OpenScsWho`), `libwhere.so` (`OPN_WhereTransl`), and F461 SCS translators. |
+| **11** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so`, `libwhere.so`, and F461 SCS translators. |
+| **12** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so`, `libwhere.so`, and F461 SCS translators. |
+| **19** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so`, `libwhere.so`, and F461 SCS translators. |
+| **23** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so`, `libwhere.so`, and F461 SCS translators. |
+| **24** | Lighting Management (`BMNE500` / `BMview`) | Out of scope | Official `WHO_24.pdf` (`BMNE500` / Lighting Console / `BMview`, `EN_SYSTEM` `18`); commercial/building Lighting Management system, distinct from residential `WHO=1` Lighting (`libopenscs` / `libwhere` have no `WHO=24`; DALI commissioning in F461 uses `WHO=1001`). |
+| **26** | Unassigned / Reserved in OpenWebNet | Out of scope | Not defined in `OWN_Intro_ENG.pdf` (`Table of WHO`); absent from `libopenscs.so`, `libwhere.so`, and F461 SCS translators. |
+| **27** | Nurse Calling / Hospital Signaling System | Out of scope | Verified in F461 `libwhere.so` (`OPN_NurseWhereTransl` → `27`/`1027`), `libopenscs.so` (`27/1027 → SCS_SYS=0x05`), and `MHCatalogue.db` `EN_SYSTEM` (`29: signaling_system / Hospital signaling system`). Runtime `WHO=27` hospital nurse-calling is out of scope for a residential gateway; `WHO=1027` (`SCS_SYS=0x05`) diagnostic/config framing is supported in `who10xx.c`. |
 | **`WHEN`** | Time-parameterized frames | Out of scope | Rejected by `own_protocol.c`; time-based scheduling is handled by HA automations or local `WHO=17` tasks rather than stateless SCSGate frames. |
 
 ## Per-WHO Unimplemented Items & Rationale (Supported Categories)
