@@ -32,13 +32,39 @@ bool translate_who9(const own_frame_t *in, own_to_scs_result_t *out) {
         return false;
     }
     int what = 0, where = 0;
-    if (!tr_parse_int_range(in->what, 0, 10, &what) || !tr_parse_int_range(in->where, 0, 15, &where)) {
+    if (!tr_parse_int_range(in->what, 0, 10, &what)) {
+        return false;
+    }
+    char base_where[64];
+    uint8_t bus = 0;
+    bool has_bus = false;
+    const char *bus_tag = strstr(in->where, "#4#");
+    if (bus_tag) {
+        size_t blen = (size_t)(bus_tag - in->where);
+        int bus_i = 0;
+        if (blen == 0 || blen >= sizeof(base_where) ||
+            !tr_parse_int_range(bus_tag + 3, 1, 15, &bus_i)) {
+            return false;
+        }
+        memcpy(base_where, in->where, blen);
+        base_where[blen] = '\0';
+        bus = (uint8_t)bus_i;
+        has_bus = true;
+    } else {
+        snprintf(base_where, sizeof(base_where), "%s", in->where);
+    }
+    if (!tr_parse_int_range(base_where, 0, 15, &where)) {
         return false;
     }
     for (size_t i = 0; i < sizeof(k_aux_map) / sizeof(k_aux_map[0]); ++i) {
         if (k_aux_map[i].what == (uint8_t)what) {
             uint8_t arg = (uint8_t)(((where & 0x0F) << 4) | k_aux_map[i].sub);
-            scs_build_std(&out->frames[out->frame_count++], 0xB0, 0x00, k_aux_map[i].cmd, arg);
+            if (has_bus) {
+                scs_build_ext(&out->frames[out->frame_count++], 0xEC, bus, 0x00, 0x00,
+                              0xB0, 0x00, k_aux_map[i].cmd, arg);
+            } else {
+                scs_build_std(&out->frames[out->frame_count++], 0xB0, 0x00, k_aux_map[i].cmd, arg);
+            }
             return true;
         }
     }
@@ -510,7 +536,13 @@ bool translate_who0_who15(const own_frame_t *in, own_to_scs_result_t *out) {
         } else {
             int what = 0;
             if (!tr_parse_int_range(in->what, 1, 44, &what)) return false;
-            if (what == 42) {
+            if (what == 40) {
+                cmd = 0x1C;
+                arg = 0x40;
+            } else if (what == 41) {
+                cmd = 0x1C;
+                arg = 0x60;
+            } else if (what == 42) {
                 cmd = 0x1C;
                 arg = 0x00;
             } else if (what == 43) {

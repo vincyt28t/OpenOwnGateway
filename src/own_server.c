@@ -606,11 +606,11 @@ static void handle_client_frame(client_t *clients, client_t *cli, scsgate_t *dev
         }
         int what = 0;
         if (!parse_strict_int(frame.what, &what) ||
-            (what != 0 && what != 1 && what != 4 && what != 9 && what != 10)) {
+            (what != 0 && what != 1 && what != 4 && what != 9 && what != 10 && what != 11)) {
             queue_client_tx(cli, OWN_NACK, false);
             return;
         }
-        session_mode_t target_mode = (what == 1 || what == 9 || what == 10) ? SESS_MONITOR : SESS_CMD;
+        session_mode_t target_mode = (what == 1 || what == 10 || what == 11) ? SESS_MONITOR : SESS_CMD;
         if (target_mode == SESS_MONITOR && count_monitors(clients) >= MAX_MONITOR_CLIENTS) {
             queue_client_tx(cli, OWN_NACK, false);
             return;

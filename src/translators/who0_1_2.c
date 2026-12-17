@@ -1,6 +1,7 @@
 #include "tr_common.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool who1_who2_cmd_arg(int who, int what, uint8_t *arg_out) {
@@ -138,6 +139,13 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
                                    0x43, b4, b5, 0x00, 0x00);
                 return true;
             }
+            if (in->dim == 5 || in->dim == 6 || in->dim == 7) {
+                /* F461 bt_luci openwebnet_misura_illuminotecnica: DIM 5->0x15, 6->0x10, 7->0x16 */
+                uint8_t sub = (in->dim == 5) ? 0x15 : ((in->dim == 6) ? 0x10 : 0x16);
+                who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                                   0x43, sub, 0x00, 0x00, 0x00);
+                return true;
+            }
             if (in->dim == 8 || in->dim == 9) {
                 who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
                                    0x43, 0x07, 0x00, (uint8_t)in->dim, 0x00);
@@ -148,9 +156,10 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
                                    0x43, 0x0C, 0x00, 0x00, 0x00);
                 return true;
             }
-            if (in->dim == 14 && !is_gen && !is_area && !is_group) {
-                who1_who2_emit_ext(out, false, false, false, has_bus, addr, bus,
-                                   0x43, 0x14, 0x00, 0x00, 0x00);
+            if (in->dim == 14) {
+                /* F461 bt_luci openwebnet_misura_color_temperature: 30B000000 */
+                who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                                   0x43, 0x0B, 0x00, 0x00, 0x00);
                 return true;
             }
             return false;
@@ -180,6 +189,28 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
                                0x42, 0x06, (uint8_t)v0, (uint8_t)v1, (uint8_t)v2);
             return true;
         }
+        if (in->who == 1 && (in->dim == 5 || in->dim == 6 || in->dim == 8) && in->val_count == 1) {
+            /* F461 bt_luci openwebnet_scrittura_illuminotecnica: 215/210/217 %06X */
+            uint32_t v = 0;
+            char *endp = NULL;
+            unsigned long long uv = strtoull(in->values[0], &endp, 10);
+            if (!endp || *endp != '\0' || uv > 0xFFFFFFULL) return false;
+            v = (uint32_t)uv;
+            uint8_t sub = (in->dim == 5) ? 0x15 : ((in->dim == 6) ? 0x10 : 0x17);
+            who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                               0x42, sub, (uint8_t)((v >> 16) & 0xFF),
+                               (uint8_t)((v >> 8) & 0xFF), (uint8_t)(v & 0xFF));
+            return true;
+        }
+        if (in->who == 1 && in->dim == 7 && in->val_count == 3) {
+            int v0 = 0, v1 = 0, v2 = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 255, &v0) ||
+                !tr_parse_int_range(in->values[1], 0, 255, &v1) ||
+                !tr_parse_int_range(in->values[2], 0, 255, &v2)) return false;
+            who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                               0x42, 0x16, (uint8_t)v0, (uint8_t)v1, (uint8_t)v2);
+            return true;
+        }
         if (in->who == 1 && in->dim == 9 && in->val_count == 1) {
             int hrs = 0;
             if (!tr_parse_int_range(in->values[0], 1, 65535, &hrs)) return false;
@@ -198,11 +229,12 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
                                0x42, 0x0C, b5, b6, (uint8_t)val);
             return true;
         }
-        if (in->who == 1 && in->dim == 14 && !is_gen && !is_area && !is_group && in->val_count == 1) {
-            int lock_v = 0;
-            if (!tr_parse_int_range(in->values[0], 0, 1, &lock_v)) return false;
-            who1_who2_emit_ext(out, false, false, false, has_bus, addr, bus,
-                               0x42, 0x0B, 0x00, (uint8_t)lock_v, 0x00);
+        if (in->who == 1 && in->dim == 14 && in->val_count == 1) {
+            /* F461 bt_luci openwebnet_normale_comando_illuminazione_color_temperature: 20B%04X00 */
+            int tc = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 65535, &tc)) return false;
+            who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                               0x42, 0x0B, (uint8_t)((tc >> 8) & 0xFF), (uint8_t)(tc & 0xFF), 0x00);
             return true;
         }
         if (in->who == 2 && in->dim == 11 && in->has_dim_sub &&
@@ -249,7 +281,12 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
     }
     if (in->who == 1 && strchr(what_str, '#') != NULL) {
         int base_w = 0, p1 = 0, p2 = 0;
-        if (tr_parse_two_ints(what_str, '#', 0, 50, 0, 255, &base_w, &p1)) {
+        if (in->who == 1 && tr_parse_two_ints(what_str, '#', 0, 50, 0, 255, &base_w, &p1)) {
+            if (base_w == 33 && (p1 == 0 || p1 == 1) && !is_gen && !is_area && !is_group) {
+                who1_who2_emit_ext(out, false, false, false, has_bus, addr, bus,
+                                   0x42, 0x14, 0x00, 0x00, (uint8_t)(p1 ? 0xFF : 0x00));
+                return true;
+            }
             if (base_w == 50) {
                 if (p1 < 1 || p1 > 15) return false;
                 uint8_t arg = (uint8_t)((p1 << 4) | 0x06);
@@ -298,17 +335,34 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
             cur = h + 1;
         }
         int base_w = 0;
-        if (!tr_parse_int_range(parts[0], 10, 12, &base_w)) return false;
-        if (base_w == 10) {
-            if (np < 2 || np > 3) return false;
+        if (!tr_parse_int_range(parts[0], 10, 15, &base_w)) return false;
+        if (base_w == 10 || base_w == 13 || base_w == 14) {
+            if (np > 3) return false;
             int tp = 1;
-            if (np == 3 && !tr_parse_int_range(parts[2], 0, 1, &tp)) return false;
-            uint8_t pri = 0;
-            if (!parse_shutter_pri_bits(parts[1], &pri, tp)) return false;
+            uint8_t pri = 0x09;
+            if (np >= 2) {
+                if (np == 3 && !tr_parse_int_range(parts[2], 0, 1, &tp)) return false;
+                if (!parse_shutter_pri_bits(parts[1], &pri, tp)) return false;
+            }
+            uint8_t op = (base_w == 10) ? 0x00 : ((base_w == 13) ? 0x50 : 0x40);
             who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
-                               0x42, 0x09, pri, 0x00, 0x00);
+                               0x42, 0x09, (uint8_t)(op | pri), 0x00, 0x00);
             return true;
         }
+        if (base_w == 15) {
+            if (np < 2 || np > 4) return false;
+            int n_val = 0, tp = 1;
+            if (!tr_parse_int_range(parts[1], 1, 10, &n_val)) return false;
+            uint8_t pri = 0x09;
+            if (np >= 3) {
+                if (np == 4 && !tr_parse_int_range(parts[3], 0, 1, &tp)) return false;
+                if (!parse_shutter_pri_bits(parts[2], &pri, tp)) return false;
+            }
+            who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
+                               0x42, 0x09, (uint8_t)(0x30 | pri), (uint8_t)(0x64 + n_val), 0x00);
+            return true;
+        }
+        if (base_w != 11 && base_w != 12) return false;
         if (np < 2 || np > 4) return false;
         int step = 100, tp = 1;
         if (parts[1][0] != '\0' && !tr_parse_int_range(parts[1], 1, 100, &step)) return false;
@@ -327,9 +381,9 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
     if (!tr_parse_int_range(what_str, 0, 255, &what)) {
         return false;
     }
-    if (in->who == 2 && (what == 10 || what == 11 || what == 12)) {
-        uint8_t op = (what == 10) ? 0x09 : ((what == 11) ? 0x19 : 0x29);
-        uint8_t step = (what == 10) ? 0x00 : 0x64;
+    if (in->who == 2 && (what == 10 || what == 11 || what == 12 || what == 13 || what == 14)) {
+        uint8_t op = (what == 10) ? 0x09 : ((what == 11) ? 0x19 : ((what == 12) ? 0x29 : ((what == 13) ? 0x59 : 0x49)));
+        uint8_t step = (what == 11 || what == 12) ? 0x64 : 0x00;
         who1_who2_emit_ext(out, is_gen, is_area, is_group, has_bus, addr, bus,
                            0x42, 0x09, op, step, 0x00);
         return true;
@@ -349,13 +403,33 @@ bool translate_who1_who2(const own_frame_t *in, own_to_scs_result_t *out) {
 
 /* WHO=14 Actuator Lock/Unlock (verified from F461 bt_luci: 2140000FF / 214000000) */
 bool translate_who14(const own_frame_t *in, own_to_scs_result_t *out) {
+    char base_where[64];
+    uint8_t bus = 0;
+    bool has_bus = false;
+    const char *bus_tag = strstr(in->where, "#4#");
+    if (bus_tag) {
+        size_t blen = (size_t)(bus_tag - in->where);
+        int bus_i = 0;
+        if (blen == 0 || blen >= sizeof(base_where) ||
+            !tr_parse_int_range(bus_tag + 3, 1, 15, &bus_i)) {
+            return false;
+        }
+        memcpy(base_where, in->where, blen);
+        base_where[blen] = '\0';
+        bus = (uint8_t)bus_i;
+        has_bus = true;
+    } else {
+        snprintf(base_where, sizeof(base_where), "%s", in->where);
+    }
+
     uint8_t addr = 0;
     bool is_grp = false, is_area = false, is_gen = false;
-    if (!tr_parse_scs_addr(in->where, &addr, &is_grp, &is_area, &is_gen) ||
+    if (!tr_parse_scs_addr(base_where, &addr, &is_grp, &is_area, &is_gen) ||
         is_grp || is_area || is_gen) {
         return false;
     }
     if (in->type == OWN_TYPE_STATUS_REQ) {
+        if (has_bus) return false;
         scs_build_ext(&out->frames[out->frame_count++], 0xD1, addr, 0x01, 0x43, 0x14, 0x00, 0x00, 0x00);
         return true;
     }
@@ -364,8 +438,13 @@ bool translate_who14(const own_frame_t *in, own_to_scs_result_t *out) {
         if (!tr_parse_int_range(in->what, 0, 1, &what)) {
             return false;
         }
-        scs_build_std(&out->frames[out->frame_count++], addr, 0x00,
-                      (uint8_t)(what ? 0x10 : 0x11), 0x00);
+        uint8_t cmd = (uint8_t)(what ? 0x10 : 0x11);
+        if (has_bus) {
+            scs_build_ext(&out->frames[out->frame_count++], 0xEC, bus, 0x00, 0x00,
+                          addr, 0x00, cmd, 0x00);
+        } else {
+            scs_build_std(&out->frames[out->frame_count++], addr, 0x00, cmd, 0x00);
+        }
         return true;
     }
     return false;

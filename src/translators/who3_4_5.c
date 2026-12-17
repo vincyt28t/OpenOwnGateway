@@ -598,6 +598,7 @@ bool translate_who4(const own_frame_t *in, own_to_scs_result_t *out) {
             case 30: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0xC3); return true;
             case 31: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0xC4); return true;
             case 32: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0xC5); return true;
+            case 60: scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x03, 0x08, 0x00, 0x00, 0x00); return true;
             default: return false;
         }
     }
@@ -637,10 +638,20 @@ bool translate_who4(const own_frame_t *in, own_to_scs_result_t *out) {
             scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0xCD, (uint8_t)v0, (uint8_t)v1, 0x00);
             return true;
         }
-        if (in->dim == 20 && in->val_count == 1) {
-            int v0 = 0;
-            if (!tr_parse_int_range(in->values[0], 0, 1, &v0)) return false;
-            scs_build_std(&out->frames[out->frame_count++], 0xA6, zone, 0x30, (uint8_t)(v0 ? 0x00 : 0x01));
+        if (in->dim == 20 && (in->val_count == 1 || in->val_count == 2)) {
+            int v0 = 0, v1 = 0;
+            uint8_t arg = 0;
+            if (in->val_count == 2) {
+                if (!tr_parse_int_range(in->values[0], 1, 1, &v0) ||
+                    !tr_parse_int_range(in->values[1], 1, 100, &v1)) return false;
+                arg = (uint8_t)(0x80 + v1);
+            } else {
+                if (!tr_parse_int_range(in->values[0], 0, 200, &v0)) return false;
+                if (v0 >= 100) arg = (uint8_t)(0x80 + (v0 - 100));
+                else if (v0 <= 22) arg = (v0 == 0) ? 0x01 : ((v0 == 1) ? 0x00 : (uint8_t)v0);
+                else return false;
+            }
+            scs_build_std(&out->frames[out->frame_count++], 0xA6, zone, 0x30, arg);
             return true;
         }
         return false;

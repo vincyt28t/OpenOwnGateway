@@ -99,6 +99,7 @@ bool translate_who_10xx(const own_frame_t *in, own_to_scs_result_t *out) {
         if (in->dim == 5)  return who1013_local_reply(out, "*#1013**5*0*0*0*0*0*0##");
         if (in->dim == 6)  return who1013_local_reply(out, "*#1013**6*134##");
         if (in->dim == 7)  return who1013_local_reply(out, "*#1013**7*111111101111111111111111##");
+        if (in->dim == 11) return who1013_local_reply(out, "*#1013**11*0000##");
         if (in->dim == 30) return who1013_local_reply(out, "*#1013**30*0*0*0##");
         if (in->dim == 31) return who1013_local_reply(out, "*#1013**31*0*0*1##");
         if (in->dim == 0)  return who1013_local_reply(out, "*#1013**1*134*15*5*0##*#1013**2*2*0*11##");
@@ -236,6 +237,13 @@ bool translate_who_10xx(const own_frame_t *in, own_to_scs_result_t *out) {
             return true;
         }
         /* OPN_OpenScsKeyObjTr (Key Objects) */
+        if (in->dim == 30 && in->has_dim_sub && in->has_dim_sub2 &&
+            (in->dim_sub == 0 || in->dim_sub == 1) && in->dim_sub2 <= 127) {
+            /* F461 libdiag R30P2: #30#<0|1>#<n_ko> -> 8B <00|02> 00 <n_ko> */
+            scs_build_ext(&out->frames[out->frame_count++], des1, addr, scs_sys, r_l1, 0x8B,
+                          (in->dim_sub == 1) ? 0x02 : 0x00, 0x00, (uint8_t)in->dim_sub2);
+            return true;
+        }
         if (in->dim == 30 && in->has_dim_sub && !in->has_dim_sub2 && in->dim_sub <= 127) {
             scs_build_ext(&out->frames[out->frame_count++], des1, addr, scs_sys, r_l1, 0x8B,
                           (uint8_t)in->dim_sub, 0x02, 0x00);

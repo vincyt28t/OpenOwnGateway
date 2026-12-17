@@ -525,23 +525,23 @@ static bool parse_who22_where(const char *where, uint8_t *tp_out, uint8_t *mp_ou
         return true;
     }
     if (strcmp(where, "6") == 0) {
-        *tp_out = 0x0A; *mp_out = 0x0F; *r_out = 0x01;
+        *tp_out = 0x0A; *mp_out = 0xF0; *r_out = 0x01;
         return true;
     }
-    if (tr_parse_two_ints(where, '#', 1, 5, 0, 99, &a, &b)) {
+    if (tr_parse_two_ints(where, '#', 0, 5, 0, 99, &a, &b)) {
         if (a == 1 && b == 1) { *tp_out = 0x09; *mp_out = 0x00; *r_out = 0x00; return true; }
         if (a == 2) { *tp_out = 0x09; *mp_out = (uint8_t)b; *r_out = 0x0F; return true; }
         if (a == 4) { *tp_out = 0x0A; *mp_out = (uint8_t)b; *r_out = 0x01; return true; }
-        if (a == 5 && b == 1) { *tp_out = 0x0B; *mp_out = 0x00; *r_out = 0x00; return true; }
-        if (a == 5 && b == 0) { *tp_out = 0x0B; *mp_out = 0x00; *r_out = 0x00; return true; }
+        if ((a == 0 || a == 5) && (b == 0 || b == 1)) { *tp_out = 0x0B; *mp_out = 0x00; *r_out = 0x00; return true; }
     }
-    if (tr_parse_three_ints(where, '#', 3, 5, 0, 99, 0, 15, &a, &b, &c)) {
+    if (tr_parse_three_ints(where, '#', 0, 5, 0, 99, 0, 15, &a, &b, &c)) {
         if (a == 3) { *tp_out = 0x09; *mp_out = (uint8_t)b; *r_out = (uint8_t)c; return true; }
-        if (a == 5 && b == 2) { *tp_out = 0x0B; *mp_out = (uint8_t)c; *r_out = 0x0F; return true; }
-        if (a == 5 && b == 4) { *tp_out = 0x0B; *mp_out = (uint8_t)c; *r_out = 0x01; return true; }
+        if ((a == 0 || a == 5) && b == 2) { *tp_out = 0x0B; *mp_out = (uint8_t)c; *r_out = 0x0F; return true; }
+        if ((a == 0 || a == 5) && b == 4) { *tp_out = 0x0B; *mp_out = (uint8_t)c; *r_out = 0x01; return true; }
     }
-    /* 5#3#A#P */
-    if (strncmp(where, "5#3#", 4) == 0 && tr_parse_two_ints(where + 4, '#', 0, 99, 0, 15, &b, &c)) {
+    /* 5#3#A#P or 0#3#A#P */
+    if ((strncmp(where, "5#3#", 4) == 0 || strncmp(where, "0#3#", 4) == 0) &&
+        tr_parse_two_ints(where + 4, '#', 0, 99, 0, 15, &b, &c)) {
         *tp_out = 0x0B; *mp_out = (uint8_t)b; *r_out = (uint8_t)c;
         return true;
     }

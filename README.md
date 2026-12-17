@@ -8,7 +8,7 @@ Pure C11 **clean-room** gateway (zero proprietary BTicino binaries) for the **BT
 
 ---
 
-> ### ⚠️ Project Status (v1.0.1)
+> ### ⚠️ Project Status (v1.0.2)
 > The codebase is still in an early stage and **not all `WHO` categories or physical SCS devices have been tested on real hardware**, as not every actuator or control unit on the market is available for testing. Bugs or incompatibilities on specific devices may still occur.
 >
 > **Bug Reports:** if a command fails or an SCS frame is not decoded properly, please open a GitHub Issue attaching the device model and the log collected with `-v` (`verbose: true`) and `unknown_log: true`.
