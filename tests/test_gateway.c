@@ -1684,6 +1684,89 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1001*0013*32#1*1*0013##") == 0);
     scs_build_ext(&rx, 0xD0, 0x80, 0x93, 0x04, 0x00, 0xED, 0x42, 0xD8);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1004*0#9*13*15549144##") == 0);
+
+    /* WHO=18 32-bit energy (0xD1/0xD2) + suppression of truncated 16-bit fallback once > 65535 */
+    scs_tx_ctx_t ectx;
+    scs_tx_ctx_init(&ectx);
+    scs_build_ext(&rx, 0xD1, 0xA2, 0x02, 0x35, 0x81, 0x50, 0x15, 0x00);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD1, 0xA2, 0x02, 0x35, 0xA0, 0x02, 0x36, 0xB0); /* 0x000236B0 = 145072 */
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*51*145072##") == 0);
+    /* Subsequent 16-bit frame for same counter (145072 & 0xFFFF = 14000) must be suppressed */
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x34, 0x50, 0x15, 0x36, 0xB0);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    /* Different counter without > 65535 32-bit still passes 16-bit */
+    scs_build_ext(&rx, 0xD2, 0xA3, 0x02, 0x34, 0x50, 0x18, 0x12, 0x34);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*53*54*4660##") == 0);
+    /* F521 history RX: 0x50 0x10..0x14 (16-bit & 32-bit) and 0x50 0x1D (514 32-bit) */
+    scs_build_ext(&rx, 0xD1, 0xA2, 0x02, 0x34, 0x50, 0x10, 0x01, 0xF4);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*52*500##") == 0);
+    scs_build_ext(&rx, 0xD1, 0xA2, 0x02, 0x34, 0x50, 0x14, 0x02, 0x58);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*56*600##") == 0);
+    /* Real F521 3-frame DIM=52#YY#M (0x82 / 0xA1 / 0xA0) from live capture */
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0x82, 0x50, 0x16, 0x17);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0xA1, 0x06, 0xFF, 0xFF);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0xA0, 0xFF, 0xFF, 0x00);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*52#23#6*4294967295##") == 0);
+    assert(scs_to_own_ctx(&ectx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0'); /* dup absorbed */
+
+    /* Real F521 multi-frame 514#1 (0x95 -> B4..A0, 15 daily uint32 values) from live capture */
+    char big_own[1024];
+    const uint8_t f514_hdr[4] = {0x95, 0x50, 0x1D, 0x01};
+    const uint8_t f514_cont[21][4] = {
+        {0xB4, 0x01, 0x00, 0x00}, {0xB3, 0x4D, 0x0B, 0x00}, {0xB2, 0x00, 0x55, 0xE0},
+        {0xB1, 0x00, 0x00, 0x44}, {0xB0, 0x0F, 0x00, 0x00}, {0xAF, 0x5F, 0x5D, 0x00},
+        {0xAE, 0x00, 0x35, 0xF6}, {0xAD, 0x00, 0x00, 0x4A}, {0xAC, 0x9B, 0x00, 0x00},
+        {0xAB, 0x3D, 0x47, 0x00}, {0xAA, 0x00, 0x2A, 0xE4}, {0xA9, 0x00, 0x00, 0x32},
+        {0xA8, 0x8B, 0x00, 0x00}, {0xA7, 0x36, 0xED, 0x00}, {0xA6, 0x00, 0x44, 0x34},
+        {0xA5, 0x00, 0x00, 0x74}, {0xA4, 0x05, 0x00, 0x00}, {0xA3, 0x61, 0x65, 0x00},
+        {0xA2, 0x00, 0x60, 0xCA}, {0xA1, 0x00, 0x00, 0x76}, {0xA0, 0x47, 0x00, 0x00}
+    };
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, f514_hdr[0], f514_hdr[1], f514_hdr[2], f514_hdr[3]);
+    assert(scs_to_own_ctx(&ectx, &rx, big_own, sizeof(big_own)) && big_own[0] == '\0');
+    for (int i = 0; i < 21; ++i) {
+        scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35,
+                      f514_cont[i][0], f514_cont[i][1], f514_cont[i][2], f514_cont[i][3]);
+        assert(scs_to_own_ctx(&ectx, &rx, big_own, sizeof(big_own)));
+        if (i < 20) assert(big_own[0] == '\0');
+    }
+    assert(strstr(big_own, "*#18*52*514#1*1*19723##") != NULL);
+    assert(strstr(big_own, "*#18*52*514#1*2*21984##") != NULL);
+    assert(strstr(big_own, "*#18*52*514#1*5*13814##") != NULL);
+    assert(strstr(big_own, "*#18*52*514#1*15*30279##") != NULL);
+
+    /* Real F521 multi-frame 511#1#1 (0x92 -> B1..A0? test stream decoding of uint16 hourly values) */
+    const uint8_t f511_cont[10][4] = {
+        {0xA9, 0x01, 0x06, 0xD1}, {0xA8, 0x01, 0x39, 0x01}, {0xA7, 0x5B, 0x01, 0x00},
+        {0xA6, 0x00, 0xE6, 0x05}, {0xA5, 0x34, 0x06, 0xD0}, {0xA4, 0x00, 0xE8, 0x00},
+        {0xA3, 0xE4, 0x01, 0x52}, {0xA2, 0x01, 0x45, 0x02}, {0xA1, 0xB0, 0x09, 0x6E},
+        {0xA0, 0x0E, 0x56, 0x00}
+    };
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0x8A, 0x50, 0x1A, 0x01);
+    assert(scs_to_own_ctx(&ectx, &rx, big_own, sizeof(big_own)) && big_own[0] == '\0');
+    for (int i = 0; i < 10; ++i) {
+        scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35,
+                      f511_cont[i][0], f511_cont[i][1], f511_cont[i][2], f511_cont[i][3]);
+        assert(scs_to_own_ctx(&ectx, &rx, big_own, sizeof(big_own)));
+        if (i < 9) assert(big_own[0] == '\0');
+    }
+    assert(strstr(big_own, "*#18*52*511#1#1*1*1745##") != NULL);
+    assert(strstr(big_own, "*#18*52*511#1#1*2*313##") != NULL);
+    assert(strstr(big_own, "*#18*52*511#1#1*14*3670##") != NULL);
+
+    /* Client-side HMAC & legacy calcPass helpers for reference BTicino gateway monitor */
+    char ra_digits[129], ra_frame[140], cli_frame[300], srv_frame[160];
+    assert(own_hex_to_digits("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff", ra_digits, sizeof(ra_digits)));
+    snprintf(ra_frame, sizeof(ra_frame), "*#%s##", ra_digits);
+    assert(own_hmac_client_respond("testpass123", ra_frame, cli_frame, sizeof(cli_frame)));
+    assert(own_hmac_verify_and_prove("testpass123",
+                                     "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+                                     cli_frame, srv_frame, sizeof(srv_frame)));
+    char calc_out[64];
+    assert(own_open_calc_pass("12345", "*#000000000##", calc_out, sizeof(calc_out)) && strcmp(calc_out, "*#0##") == 0);
+    assert(own_open_calc_pass("12345", "*#603356072##", calc_out, sizeof(calc_out)) && strncmp(calc_out, "*#", 2) == 0);
 }
 
 int main(void) {

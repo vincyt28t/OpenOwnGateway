@@ -1,6 +1,7 @@
 #include "own_hmac.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -254,5 +255,87 @@ bool own_hmac_verify_and_prove(const char *password, const char *ra_hex,
         return false;
     }
     int w = snprintf(out_server_frame, out_cap, "*#%s##", srv_digits);
+    return w > 0 && (size_t)w < out_cap;
+}
+
+bool own_hmac_client_respond(const char *password, const char *ra_frame,
+                             char *out_client_frame, size_t out_cap) {
+    if (!password || !ra_frame || !out_client_frame || out_cap < 262) return false;
+    size_t flen = strlen(ra_frame);
+    if (flen != 132 || strncmp(ra_frame, "*#", 2) != 0 || strcmp(ra_frame + 130, "##") != 0) {
+        return false;
+    }
+
+    char ra_digits[129], ra_hex[65];
+    memcpy(ra_digits, ra_frame + 2, 128);
+    ra_digits[128] = '\0';
+    if (!own_digits_to_hex(ra_digits, ra_hex, sizeof(ra_hex))) {
+        return false;
+    }
+
+    uint8_t rb_raw[32];
+    if (!own_random_bytes(rb_raw, sizeof(rb_raw))) {
+        return false;
+    }
+    static const char hx[] = "0123456789abcdef";
+    char rb_hex[65];
+    for (size_t i = 0; i < 32; ++i) {
+        rb_hex[i * 2] = hx[(rb_raw[i] >> 4) & 0x0F];
+        rb_hex[i * 2 + 1] = hx[rb_raw[i] & 0x0F];
+    }
+    rb_hex[64] = '\0';
+
+    char kab_hex[65];
+    own_sha256_hex((const uint8_t *)password, strlen(password), kab_hex);
+
+    char buf_in[64 + 64 + 20 + 64 + 1];
+    snprintf(buf_in, sizeof(buf_in), "%s%s736F70653E636F70653E%s", ra_hex, rb_hex, kab_hex);
+    char digest_hex[65];
+    own_sha256_hex((const uint8_t *)buf_in, strlen(buf_in), digest_hex);
+
+    char rb_digits[129], digest_digits[129];
+    if (!own_hex_to_digits(rb_hex, rb_digits, sizeof(rb_digits)) ||
+        !own_hex_to_digits(digest_hex, digest_digits, sizeof(digest_digits))) {
+        return false;
+    }
+    int w = snprintf(out_client_frame, out_cap, "*#%s*%s##", rb_digits, digest_digits);
+    return w > 0 && (size_t)w < out_cap;
+}
+
+bool own_open_calc_pass(const char *password, const char *nonce_frame,
+                        char *out_frame, size_t out_cap) {
+    if (!password || !nonce_frame || !out_frame || out_cap < 16) return false;
+    size_t flen = strlen(nonce_frame);
+    if (flen < 5 || strncmp(nonce_frame, "*#", 2) != 0 || strcmp(nonce_frame + flen - 2, "##") != 0) {
+        return false;
+    }
+    char *endp = NULL;
+    uint32_t num2 = (uint32_t)strtoul(password, &endp, 10);
+    if (password[0] == '\0' || (endp && *endp != '\0')) return false;
+
+    uint32_t num1 = 0;
+    bool flag = true;
+    for (size_t i = 2; i + 2 < flen; ++i) {
+        char c = nonce_frame[i];
+        if (c < '0' || c > '9') return false;
+        if (c != '0' && flag) {
+            num1 = num2;
+            flag = false;
+        }
+        switch (c) {
+            case '1': num1 = rotr32(num1, 7);  break;
+            case '2': num1 = rotr32(num1, 4);  break;
+            case '3': num1 = rotr32(num1, 3);  break;
+            case '4': num1 = rotr32(num1, 1);  break;
+            case '5': num1 = rotr32(num1, 5);  break;
+            case '6': num1 = rotr32(num1, 12); break;
+            case '7': num1 = rotr32(num1, 16); break;
+            case '8': num1 = rotr32(num1, 21); break;
+            case '9': num1 = rotr32(num1, 24); break;
+            case '0': if (!flag) num1 = ~num1; break;
+            default: break;
+        }
+    }
+    int w = snprintf(out_frame, out_cap, "*#%u##", (unsigned)num1);
     return w > 0 && (size_t)w < out_cap;
 }

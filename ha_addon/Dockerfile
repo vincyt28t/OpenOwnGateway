@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /build/openowngateway /usr/local/bin/openowngateway
 COPY ha_addon/run.sh /run.sh
-RUN chmod +x /run.sh
+RUN sed -i 's/\r$//' /run.sh && chmod +x /run.sh
 
 LABEL org.opencontainers.image.title="OpenOwnGateway" \
       org.opencontainers.image.description="Clean-room OpenWebNet <-> SCSGate gateway, HomeTouch 3488 bridge & Web GUI Studio" \

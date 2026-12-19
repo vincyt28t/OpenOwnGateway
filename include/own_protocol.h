@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define OWN_MAX_FRAME_LEN 512
+#define OWN_MAX_FRAME_LEN 1024
 #define OWN_MAX_VALS      16
 #define OWN_ACK           "*#*1##"
 #define OWN_NACK          "*#*0##"

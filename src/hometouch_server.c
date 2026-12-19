@@ -127,6 +127,11 @@ static size_t g_cmd_head = 0;
 static size_t g_cmd_tail = 0;
 static size_t g_cmd_count = 0;
 
+#define HT_INIT_POLL_CAP 256
+static char g_init_poll_q[HT_INIT_POLL_CAP][64];
+static size_t g_init_poll_head = 0, g_init_poll_tail = 0, g_init_poll_count = 0;
+static long long g_init_poll_next_ms = 0;
+
 static void safe_copy(char *dst, size_t cap, const char *src) {
     if (!dst || cap == 0) return;
     if (!src) {
@@ -137,6 +142,34 @@ static void safe_copy(char *dst, size_t cap, const char *src) {
     if (n >= cap) n = cap - 1;
     memcpy(dst, src, n);
     dst[n] = '\0';
+}
+
+static void push_init_poll_locked(const char *own_frame) {
+    if (!own_frame || !*own_frame) return;
+    if (g_init_poll_count < HT_INIT_POLL_CAP) {
+        safe_copy(g_init_poll_q[g_init_poll_tail], sizeof(g_init_poll_q[g_init_poll_tail]), own_frame);
+        g_init_poll_tail = (g_init_poll_tail + 1) % HT_INIT_POLL_CAP;
+        g_init_poll_count++;
+    }
+}
+
+static uint64_t ha_now_ms(void);
+
+static bool alarm_pin_matches(const char *configured, const char *input) {
+    if (!configured || configured[0] == '\0') return true;
+    if (!input) input = "";
+    const char *p = configured;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != ';') p++;
+        size_t len = (size_t)(p - start);
+        if (len > 0 && strlen(input) == len && strncmp(start, input, len) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static int ci_strcmp(const char *a, const char *b) {
@@ -245,6 +278,15 @@ bool hometouch_pop_own_cmd(char *out, size_t cap) {
         g_cmd_head = (g_cmd_head + 1) % HT_CMD_Q_CAP;
         g_cmd_count--;
         got = true;
+    } else if (g_init_poll_count > 0) {
+        long long now = (long long)ha_now_ms();
+        if (now >= g_init_poll_next_ms) {
+            safe_copy(out, cap, g_init_poll_q[g_init_poll_head]);
+            g_init_poll_head = (g_init_poll_head + 1) % HT_INIT_POLL_CAP;
+            g_init_poll_count--;
+            g_init_poll_next_ms = now + 250LL;
+            got = true;
+        }
     }
     ht_mutex_unlock(&g_mutex);
     return got;
@@ -2202,7 +2244,7 @@ static cJSON *dispatch_jsonrpc(const cJSON *req, ht_client_t *ws_client) {
         const cJSON *p0 = first_param_obj(params);
         const cJSON *pin_j = cJSON_GetObjectItemCaseSensitive(p0, "pin");
         const char *pin = cJSON_IsString(pin_j) ? pin_j->valuestring : "";
-        bool pin_ok = (g_cfg->ht.alarm.pin[0] == '\0' || strcmp(g_cfg->ht.alarm.pin, pin) == 0);
+        bool pin_ok = alarm_pin_matches(g_cfg->ht.alarm.pin, pin);
         const cJSON *scenes = cJSON_GetObjectItemCaseSensitive(p0, "scenes");
         const cJSON *s0 = cJSON_IsArray(scenes) ? cJSON_GetArrayItem(scenes, 0) : NULL;
         const cJSON *num_j = cJSON_GetObjectItemCaseSensitive(s0, "number");
@@ -2233,7 +2275,7 @@ static cJSON *dispatch_jsonrpc(const cJSON *req, ht_client_t *ws_client) {
         const cJSON *p0 = first_param_obj(params);
         const cJSON *pin_j = cJSON_GetObjectItemCaseSensitive(p0, "pin");
         const char *pin = cJSON_IsString(pin_j) ? pin_j->valuestring : "";
-        bool pin_ok = (g_cfg->ht.alarm.pin[0] == '\0' || strcmp(g_cfg->ht.alarm.pin, pin) == 0);
+        bool pin_ok = alarm_pin_matches(g_cfg->ht.alarm.pin, pin);
         if (g_verbose) {
             printf("[HomeTouch ALARM] setBypass pin_ok=%d pin_len=%zu mid=%s\n",
                    pin_ok ? 1 : 0, strlen(pin), mid ? mid : "NULL");
@@ -2266,7 +2308,7 @@ static cJSON *dispatch_jsonrpc(const cJSON *req, ht_client_t *ws_client) {
         const cJSON *p0 = first_param_obj(params);
         const cJSON *pin_j = cJSON_GetObjectItemCaseSensitive(p0, "pin");
         const char *pin = cJSON_IsString(pin_j) ? pin_j->valuestring : "";
-        bool pin_ok = (g_cfg->ht.alarm.pin[0] == '\0' || strcmp(g_cfg->ht.alarm.pin, pin) == 0);
+        bool pin_ok = alarm_pin_matches(g_cfg->ht.alarm.pin, pin);
         if (g_verbose) {
             printf("[HomeTouch ALARM] partition.setStatus pin_ok=%d pin_len=%zu mid=%s\n",
                    pin_ok ? 1 : 0, strlen(pin), mid ? mid : "NULL");
@@ -3114,20 +3156,36 @@ int hometouch_server_start(gateway_config_t *cfg, const char *bind_ip, bool verb
         }
     }
 
-    /* Poll initial SCS device states so Web GUI shows real state after boot */
-    push_own_cmd("*#1*0##");
-    push_own_cmd("*#2*0##");
+    /* Staggered startup polling of every configured SCS device so Web GUI shows real state after boot */
+    ht_mutex_lock(&g_mutex);
+    g_init_poll_head = g_init_poll_tail = g_init_poll_count = 0;
+    g_init_poll_next_ms = (long long)ha_now_ms() + 1000LL;
     for (size_t i = 0; i < g_cfg->ht.device_count; ++i) {
         const ht_device_t *dv = &g_cfg->ht.devices[i];
-        if (strcmp(dv->device, "energy") == 0 && dv->address[0]) {
+        if (!dv->address[0]) continue;
+        char q[64];
+        if (strcmp(dv->device, "light") == 0) {
+            snprintf(q, sizeof(q), "*#1*%s##", dv->address);
+            push_init_poll_locked(q);
+        } else if (strcmp(dv->device, "automation") == 0) {
+            snprintf(q, sizeof(q), "*#2*%s##", dv->address);
+            push_init_poll_locked(q);
+        } else if (strcmp(dv->device, "thermostat") == 0 && !dv->ha_entity[0]) {
+            snprintf(q, sizeof(q), "*#4*%s##", dv->address);
+            push_init_poll_locked(q);
+            snprintf(q, sizeof(q), "*#4*%s*0##", dv->address);
+            push_init_poll_locked(q);
+            snprintf(q, sizeof(q), "*#4*%s*14##", dv->address);
+            push_init_poll_locked(q);
+        } else if (strcmp(dv->device, "energy") == 0) {
             static const int dims[4] = {113, 51, 53, 54};
             for (int k = 0; k < 4; ++k) {
-                char q[48];
                 snprintf(q, sizeof(q), "*#18*%s*%d##", dv->address, dims[k]);
-                push_own_cmd(q);
+                push_init_poll_locked(q);
             }
         }
     }
+    ht_mutex_unlock(&g_mutex);
 
     printf("HomeTouch HTTPS/WSS server listening on %s:%u (deviceId=%s, devices=%zu, mdns=%s)\n",
            g_bind_ip, (unsigned)cfg->ht.port, cfg->ht.device_id,

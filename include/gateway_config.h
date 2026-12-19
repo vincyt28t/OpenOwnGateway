@@ -90,7 +90,7 @@ typedef struct {
     bool enabled;
     char id[48];
     char name[64];
-    char pin[16];
+    char pin[128];
     char ha_entity[96];
     char power_entity[96];
     char battery_entity[96];
@@ -160,6 +160,10 @@ typedef struct {
     int max_clients;
     bool unknown_log;
     char unknown_log_path[260];
+    bool ref_gateway_enabled;
+    char ref_gateway_host[64];
+    uint16_t ref_gateway_port;
+    char ref_gateway_password[64];
     web_gui_config_t web_gui;
     ha_config_t ha;
     ht_config_t ht;

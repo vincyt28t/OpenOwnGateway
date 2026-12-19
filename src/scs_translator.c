@@ -513,9 +513,146 @@ static bool who3_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
     return false;
 }
 
+static void who18_record_seen32(scs_tx_ctx_t *ctx, uint8_t addr, uint8_t sys, uint8_t code, uint32_t val32) {
+    if (!ctx) return;
+    for (size_t i = 0; i < WHO18_SEEN32_CAP; ++i) {
+        if (ctx->who18.seen32[i].valid &&
+            ctx->who18.seen32[i].addr == addr &&
+            ctx->who18.seen32[i].sys == sys &&
+            ctx->who18.seen32[i].code == code) {
+            ctx->who18.seen32[i].last_val32 = val32;
+            return;
+        }
+    }
+    who18_seen32_t *slot = &ctx->who18.seen32[ctx->who18.seen32_next % WHO18_SEEN32_CAP];
+    ctx->who18.seen32_next = (ctx->who18.seen32_next + 1) % WHO18_SEEN32_CAP;
+    slot->addr = addr;
+    slot->sys = sys;
+    slot->code = code;
+    slot->last_val32 = val32;
+    slot->valid = true;
+}
+
+static bool who18_has_seen32_gt16(const scs_tx_ctx_t *ctx, uint8_t addr, uint8_t sys, uint8_t code) {
+    if (!ctx) return false;
+    for (size_t i = 0; i < WHO18_SEEN32_CAP; ++i) {
+        if (ctx->who18.seen32[i].valid &&
+            ctx->who18.seen32[i].addr == addr &&
+            ctx->who18.seen32[i].sys == sys &&
+            ctx->who18.seen32[i].code == code) {
+            return ctx->who18.seen32[i].last_val32 > 0xFFFFu;
+        }
+    }
+    return false;
+}
+
+static int who18_code_to_dim(uint8_t code) {
+    if (code >= 0x15 && code <= 0x1C) return 51 + (int)(code - 0x15);
+    if (code == 0x1D) return 514;
+    if (code == 0x10) return 52;
+    if (code == 0x11) return 53;
+    if (code == 0x12) return 54;
+    if (code == 0x13) return 55;
+    if (code == 0x14) return 56;
+    return -1;
+}
+
+static bool who18_emit_stream(scs_tx_ctx_t *ctx, char *out_own, size_t out_cap) {
+    const uint8_t *b = ctx->who18.buf;
+    size_t n = ctx->who18.buf_len;
+    uint8_t td = ctx->who18.td;
+    char where[16];
+    format_energy_where(ctx->who18.addr, ctx->who18.sys, where, sizeof(where));
+    out_own[0] = '\0';
+
+    /* 1. Single 32-bit counter: DIM 51 (0x15), 53 (0x17), 54 (0x18), 55..58 */
+    if ((td == 0x15 || td == 0x17 || td == 0x18) && n >= 4) {
+        uint32_t val32 = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                         ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+        who18_record_seen32(ctx, ctx->who18.addr, ctx->who18.sys, td, val32);
+        int dim = who18_code_to_dim(td);
+        snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)val32);
+        return true;
+    }
+    /* 2. Monthly totalizer with 2-digit year: DIM=52#YY#M (td=0x16) */
+    if (td == 0x16 && n >= 6) {
+        unsigned yy = (unsigned)b[0];
+        unsigned mm = (unsigned)b[1];
+        uint32_t val32 = ((uint32_t)b[2] << 24) | ((uint32_t)b[3] << 16) |
+                         ((uint32_t)b[4] << 8) | (uint32_t)b[5];
+        snprintf(out_own, out_cap, "*#18*%s*52#%u#%u*%u##", where, yy, mm, (unsigned)val32);
+        return true;
+    }
+    /* 3. Daily 32-bit chunks: DIM=513#M (0x1C, current year) & DIM=514#M (0x1D, prev year)
+     *    buf[0]=month (1..12), buf[1]=chunk (1->days 1..15, 2->days 16..31), then uint32_be[] */
+    if ((td == 0x1C || td == 0x1D) && n >= 6) {
+        int dim = (td == 0x1C) ? 513 : 514;
+        unsigned mm = (unsigned)b[0];
+        unsigned chunk = (unsigned)b[1];
+        unsigned base_day = (chunk == 2) ? 16U : 1U;
+        size_t pos = 0;
+        for (size_t off = 2, i = 0; off + 4 <= n && pos < out_cap; off += 4, ++i) {
+            unsigned day = base_day + (unsigned)i;
+            if (day > 31) break;
+            uint32_t val32 = ((uint32_t)b[off] << 24) | ((uint32_t)b[off + 1] << 16) |
+                             ((uint32_t)b[off + 2] << 8) | (uint32_t)b[off + 3];
+            int w = snprintf(out_own + pos, out_cap - pos, "*#18*%s*%d#%u*%u*%u##",
+                             where, dim, mm, day, (unsigned)val32);
+            if (w < 0 || (size_t)w >= out_cap - pos) break;
+            pos += (size_t)w;
+        }
+        return pos > 0;
+    }
+    /* 4. Hourly 16-bit series: DIM=511#M#D (0x1A) & DIM=512#M (0x1B)
+     *    511: buf[0]=month, buf[1]=day, then uint16_be[hour 1..24, 25=total]
+     *    512: buf[0]=month, then uint16_be[hour 1..24, 25=avg] */
+    if (td == 0x1A && n >= 4) {
+        unsigned mm = (unsigned)b[0];
+        unsigned dd = (unsigned)b[1];
+        size_t pos = 0;
+        for (size_t off = 2, i = 0; off + 2 <= n && pos < out_cap; off += 2, ++i) {
+            unsigned tag = 1U + (unsigned)i;
+            if (tag > 25) break;
+            uint16_t val16 = (uint16_t)(((uint16_t)b[off] << 8) | (uint16_t)b[off + 1]);
+            int w = snprintf(out_own + pos, out_cap - pos, "*#18*%s*511#%u#%u*%u*%u##",
+                             where, mm, dd, tag, (unsigned)val16);
+            if (w < 0 || (size_t)w >= out_cap - pos) break;
+            pos += (size_t)w;
+        }
+        return pos > 0;
+    }
+    if (td == 0x1B && n >= 3) {
+        unsigned mm = (unsigned)b[0];
+        size_t pos = 0;
+        for (size_t off = 1, i = 0; off + 2 <= n && pos < out_cap; off += 2, ++i) {
+            unsigned tag = 1U + (unsigned)i;
+            if (tag > 25) break;
+            uint16_t val16 = (uint16_t)(((uint16_t)b[off] << 8) | (uint16_t)b[off + 1]);
+            int w = snprintf(out_own + pos, out_cap - pos, "*#18*%s*512#%u*%u*%u##",
+                             where, mm, tag, (unsigned)val16);
+            if (w < 0 || (size_t)w >= out_cap - pos) break;
+            pos += (size_t)w;
+        }
+        return pos > 0;
+    }
+    /* Generic fallback for 0x10..0x14 32-bit single values */
+    if (td >= 0x10 && td <= 0x14 && n >= 4) {
+        uint32_t val32 = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                         ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+        who18_record_seen32(ctx, ctx->who18.addr, ctx->who18.sys, td, val32);
+        int dim = who18_code_to_dim(td);
+        if (dim > 0) {
+            snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)val32);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool who18_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
                                   char *out_own, size_t out_cap) {
-    if (!ctx || !in || in->len != SCS_EXT_LEN || in->bytes[1] != 0xD2 ||
+    if (!ctx || !in || in->len != SCS_EXT_LEN ||
+        (in->bytes[1] != 0xD1 && in->bytes[1] != 0xD2) ||
         (in->bytes[3] & 0x0F) != 0x02 || in->bytes[4] != 0x35) {
         return false;
     }
@@ -523,32 +660,69 @@ static bool who18_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
     uint8_t loc3 = in->bytes[6];
     uint8_t cmd = in->bytes[7];
     uint8_t arg = in->bytes[8];
-    if (loc2 == 0x81 && loc3 == 0x50 && cmd >= 0x15 && cmd <= 0x1C) {
+    int64_t now = ctx_now_ms();
+
+    /* Generic multi-frame header: 0x81..0x9F (count = loc2 - 0x80 continuation frames follow) */
+    if (loc2 >= 0x81 && loc2 <= 0x9F && loc3 == 0x50 && cmd >= 0x10 && cmd <= 0x1D) {
         ctx->who18.pending = true;
         ctx->who18.addr = in->bytes[2];
         ctx->who18.sys = in->bytes[3];
-        ctx->who18.code = cmd;
-        ctx->who18.hi_byte = arg;
-        ctx->who18.ts_ms = ctx_now_ms();
+        ctx->who18.fd = loc3;
+        ctx->who18.td = cmd;
+        ctx->who18.expected_rem = (uint8_t)(loc2 - 0x80 - 1);
+        ctx->who18.buf[0] = arg;
+        ctx->who18.buf_len = 1;
+        ctx->who18.ts_ms = now;
         out_own[0] = '\0';
         return true;
     }
-    if (loc2 == 0xA0 && ctx->who18.pending) {
-        if ((ctx_now_ms() - ctx->who18.ts_ms) > 8000LL ||
-            ctx->who18.addr != in->bytes[2] || ctx->who18.sys != in->bytes[3]) {
-            ctx->who18.pending = false;
-            return false;
+
+    /* Continuation frames: 0xA0..0xBF (rem = loc2 - 0xA0 counting down to 0) */
+    if (loc2 >= 0xA0 && loc2 <= 0xBF) {
+        uint8_t rem = (uint8_t)(loc2 - 0xA0);
+        if (ctx->who18.pending &&
+            (now - ctx->who18.ts_ms) <= 8000LL &&
+            ctx->who18.addr == in->bytes[2] &&
+            ctx->who18.sys == in->bytes[3]) {
+            /* Silently skip duplicate continuation frame with same rem already consumed */
+            if (rem == (uint8_t)(ctx->who18.expected_rem + 1) && ctx->who18.buf_len >= 4) {
+                out_own[0] = '\0';
+                return true;
+            }
+            if (ctx->who18.buf_len + 3 <= WHO18_STREAM_CAP) {
+                ctx->who18.buf[ctx->who18.buf_len++] = loc3;
+                ctx->who18.buf[ctx->who18.buf_len++] = cmd;
+                ctx->who18.buf[ctx->who18.buf_len++] = arg;
+            }
+            ctx->who18.ts_ms = now;
+            if (rem == 0) {
+                bool ok = who18_emit_stream(ctx, out_own, out_cap);
+                ctx->who18.has_last_a0 = true;
+                ctx->who18.last_a0_addr = in->bytes[2];
+                ctx->who18.last_a0_sys = in->bytes[3];
+                ctx->who18.last_a0_bytes[0] = loc3;
+                ctx->who18.last_a0_bytes[1] = cmd;
+                ctx->who18.last_a0_bytes[2] = arg;
+                ctx->who18.last_a0_ts_ms = now;
+                ctx->who18.pending = false;
+                return ok;
+            }
+            ctx->who18.expected_rem = (uint8_t)(rem - 1);
+            out_own[0] = '\0';
+            return true;
         }
-        uint32_t val32 = ((uint32_t)ctx->who18.hi_byte << 24) |
-                         ((uint32_t)loc3 << 16) |
-                         ((uint32_t)cmd << 8) |
-                         (uint32_t)arg;
-        int dim = 51 + (int)(ctx->who18.code - 0x15);
-        char where[16];
-        format_energy_where(ctx->who18.addr, ctx->who18.sys, where, sizeof(where));
-        snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)val32);
+        /* Silently absorb duplicate 0x35 0xA0 bus retransmissions within 500ms */
+        if (rem == 0 && ctx->who18.has_last_a0 &&
+            (now - ctx->who18.last_a0_ts_ms) <= 500LL &&
+            ctx->who18.last_a0_addr == in->bytes[2] &&
+            ctx->who18.last_a0_sys == in->bytes[3] &&
+            ctx->who18.last_a0_bytes[0] == loc3 &&
+            ctx->who18.last_a0_bytes[1] == cmd &&
+            ctx->who18.last_a0_bytes[2] == arg) {
+            out_own[0] = '\0';
+            return true;
+        }
         ctx->who18.pending = false;
-        return true;
     }
     return false;
 }
@@ -558,6 +732,16 @@ bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, siz
         return true;
     }
     if (who18_f521_try_handle(ctx, in, out_own, out_cap)) {
+        return true;
+    }
+    if (ctx && in && in->len == SCS_EXT_LEN &&
+        (in->bytes[1] == 0xD1 || in->bytes[1] == 0xD2) &&
+        (in->bytes[3] & 0x0F) == 0x02 &&
+        (in->bytes[4] == 0x34 || in->bytes[4] == 0x32) &&
+        in->bytes[5] == 0x50 && in->bytes[6] >= 0x15 && in->bytes[6] <= 0x1C &&
+        who18_has_seen32_gt16(ctx, in->bytes[2], in->bytes[3], in->bytes[6])) {
+        /* Suppress truncated 16-bit counter fallback once 32-bit > 65535 has been observed */
+        out_own[0] = '\0';
         return true;
     }
     if (!scs_to_own(in, out_own, out_cap)) {

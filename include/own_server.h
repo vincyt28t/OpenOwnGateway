@@ -19,6 +19,7 @@ void own_server_set_max_clients(int max_clients);
 /* Enables/disables logging of unknown SCS/OWN frames with 5-before + 5-after context. */
 void own_server_set_unknown_log(bool enabled, const char *log_path);
 bool own_server_get_unknown_log(void);
+void own_server_set_ref_gateway(bool enabled, const char *host, uint16_t port, const char *password);
 
 typedef struct {
     uint64_t seq;

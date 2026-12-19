@@ -1085,8 +1085,17 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             snprintf(out_own, out_cap, "*#18*%s*113##", where);
             return true;
         }
+        if (loc2 == 0x50 && loc3 >= 0x10 && loc3 <= 0x14) {
+            static const int hdim_map[5] = {52, 53, 54, 55, 56};
+            snprintf(out_own, out_cap, "*#18*%s*%d##", where, hdim_map[loc3 - 0x10]);
+            return true;
+        }
         if (loc2 == 0x50 && loc3 >= 0x15 && loc3 <= 0x1C) {
             snprintf(out_own, out_cap, "*#18*%s*%d##", where, 51 + (int)(loc3 - 0x15));
+            return true;
+        }
+        if (loc2 == 0x50 && loc3 == 0x1D) {
+            snprintf(out_own, out_cap, "*#18*%s*514##", where);
             return true;
         }
     }
@@ -1170,6 +1179,11 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
         if (loc2 == 0x50 && (loc3 == 0x06 || loc3 == 0x07)) {
             snprintf(out_own, out_cap, "*#18*%s*517#%d*%u##", where, (int)(loc3 - 5), (unsigned)val16);
+            return true;
+        }
+        if (loc2 == 0x50 && loc3 >= 0x10 && loc3 <= 0x14) {
+            static const int hdim_map[5] = {52, 53, 54, 55, 56};
+            snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, hdim_map[loc3 - 0x10], (unsigned)val16);
             return true;
         }
         if (loc2 == 0x50 && loc3 == 0x1D) {

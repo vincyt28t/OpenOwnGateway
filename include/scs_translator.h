@@ -73,13 +73,35 @@ typedef struct {
     int64_t ts_ms;
 } who3_f521_ctx_t;
 
+#define WHO18_SEEN32_CAP 16
+
+typedef struct {
+    uint8_t addr;
+    uint8_t sys;
+    uint8_t code;
+    uint32_t last_val32;
+    bool valid;
+} who18_seen32_t;
+
+#define WHO18_STREAM_CAP 96
+
 typedef struct {
     bool pending;
     uint8_t addr;
     uint8_t sys;
-    uint8_t code;
-    uint8_t hi_byte;
+    uint8_t fd;
+    uint8_t td;
+    uint8_t expected_rem;   /* Next expected (loc2 - 0xA0), counting down to 0 */
+    uint8_t buf[WHO18_STREAM_CAP];
+    size_t buf_len;
     int64_t ts_ms;
+    bool has_last_a0;
+    uint8_t last_a0_addr;
+    uint8_t last_a0_sys;
+    uint8_t last_a0_bytes[3];
+    int64_t last_a0_ts_ms;
+    who18_seen32_t seen32[WHO18_SEEN32_CAP];
+    size_t seen32_next;
 } who18_f521_ctx_t;
 
 typedef struct {

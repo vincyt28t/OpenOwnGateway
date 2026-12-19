@@ -283,6 +283,8 @@ int main(int argc, char **argv) {
             snprintf(ulog, sizeof(ulog), "unknown_frames.log");
         }
         own_server_set_unknown_log(cfg.unknown_log, ulog);
+        own_server_set_ref_gateway(cfg.ref_gateway_enabled, cfg.ref_gateway_host,
+                                   cfg.ref_gateway_port, cfg.ref_gateway_password);
     }
 #ifdef _WIN32
     if (gui_mode) {

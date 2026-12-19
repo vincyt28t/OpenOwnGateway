@@ -24,6 +24,7 @@ typedef CRITICAL_SECTION own_mutex_t;
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -56,6 +57,12 @@ static bool g_obs_mutex_ready = false;
 static own_frame_log_entry_t g_frame_ring[FRAME_RING_CAP];
 static size_t g_frame_ring_head = 0;
 static size_t g_frame_ring_count = 0;
+static own_frame_log_entry_t g_btgw_ring[FRAME_RING_CAP];
+static size_t g_btgw_ring_head = 0;
+static size_t g_btgw_ring_count = 0;
+static own_frame_log_entry_t g_local_ring[FRAME_RING_CAP];
+static size_t g_local_ring_head = 0;
+static size_t g_local_ring_count = 0;
 static uint64_t g_frame_seq = 0;
 static own_frame_log_cb_t g_frame_cb = NULL;
 static void *g_frame_cb_ctx = NULL;
@@ -69,7 +76,16 @@ static own_server_stats_t g_stats;
 static int g_max_own_clients = 32;
 static bool g_unknown_log_enabled = false;
 static char g_unknown_log_path[260] = "unknown_frames.log";
-static int g_unknown_after_left = 0;
+static int g_unknown_local_after_left = 0;
+static int g_unknown_btgw_after_left = 0;
+
+static bool g_ref_gw_enabled = false;
+static char g_ref_gw_host[64] = "";
+static uint16_t g_ref_gw_port = 20000;
+static char g_ref_gw_password[64] = "";
+static unsigned int g_ref_gw_gen = 0;
+static bool g_ref_gw_thread_started = false;
+static volatile bool g_ref_gw_stop = false;
 
 static void ensure_obs_mutex(void) {
     if (!g_obs_mutex_ready) {
@@ -130,12 +146,285 @@ void own_server_set_unknown_log(bool enabled, const char *log_path) {
         memcpy(g_unknown_log_path, log_path, n);
         g_unknown_log_path[n] = '\0';
     }
-    if (!enabled) g_unknown_after_left = 0;
+    if (!enabled) {
+        g_unknown_local_after_left = 0;
+        g_unknown_btgw_after_left = 0;
+    }
     own_mutex_unlock(&g_obs_mutex);
 }
 
 bool own_server_get_unknown_log(void) {
     return g_unknown_log_enabled;
+}
+
+static void ref_sleep_ms(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
+#endif
+}
+
+static bool ref_send_all(sock_t fd, const char *s) {
+    size_t len = strlen(s);
+    size_t off = 0;
+    while (off < len) {
+        int w = (int)send(fd, s + off, (int)(len - off), 0);
+        if (w <= 0) return false;
+        off += (size_t)w;
+    }
+    return true;
+}
+
+static bool ref_read_frame(sock_t fd, char *buf, size_t *rx_len, size_t buf_cap,
+                           char *out_frame, size_t out_cap, unsigned int gen, int timeout_sec) {
+    long long deadline = now_epoch_ms() + (long long)timeout_sec * 1000LL;
+    while (!g_ref_gw_stop) {
+        own_mutex_lock(&g_obs_mutex);
+        bool changed = (!g_ref_gw_enabled || g_ref_gw_gen != gen);
+        own_mutex_unlock(&g_obs_mutex);
+        if (changed) return false;
+
+        char *end = NULL;
+        if (*rx_len >= 2) {
+            for (size_t i = 0; i + 1 < *rx_len; ++i) {
+                if (buf[i] == '#' && buf[i + 1] == '#') {
+                    end = buf + i + 2;
+                    break;
+                }
+            }
+        }
+        if (end) {
+            size_t flen = (size_t)(end - buf);
+            char *star = (char *)memchr(buf, '*', flen);
+            if (star) {
+                size_t real_len = (size_t)(end - star);
+                if (real_len < out_cap) {
+                    memcpy(out_frame, star, real_len);
+                    out_frame[real_len] = '\0';
+                } else {
+                    out_frame[0] = '\0';
+                }
+            } else {
+                out_frame[0] = '\0';
+            }
+            size_t rem = *rx_len - flen;
+            if (rem > 0) memmove(buf, end, rem);
+            *rx_len = rem;
+            buf[*rx_len] = '\0';
+            if (out_frame[0]) return true;
+            continue;
+        }
+
+        if (timeout_sec > 0 && now_epoch_ms() >= deadline) return false;
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(fd, &rfds);
+        struct timeval tv;
+        tv.tv_sec = 0;
+        tv.tv_usec = 500000;
+        int sr = select((int)fd + 1, &rfds, NULL, NULL, &tv);
+        if (sr < 0) {
+#ifndef _WIN32
+            if (errno == EINTR) continue;
+#endif
+            return false;
+        }
+        if (sr == 0) continue;
+        if (*rx_len + 1 >= buf_cap) return false;
+        int r = (int)recv(fd, buf + *rx_len, (int)(buf_cap - 1 - *rx_len), 0);
+        if (r <= 0) return false;
+        *rx_len += (size_t)r;
+        buf[*rx_len] = '\0';
+    }
+    return false;
+}
+
+static sock_t ref_tcp_connect(const char *host, uint16_t port) {
+    struct addrinfo hints, *res = NULL, *p = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    char port_s[16];
+    snprintf(port_s, sizeof(port_s), "%u", (unsigned)(port > 0 ? port : 20000));
+    if (getaddrinfo(host, port_s, &hints, &res) != 0 || !res) return INVALID_SOCK;
+    sock_t fd = INVALID_SOCK;
+    for (p = res; p; p = p->ai_next) {
+        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd == INVALID_SOCK) continue;
+        if (connect(fd, p->ai_addr, (int)p->ai_addrlen) == 0) break;
+        close_sock(fd);
+        fd = INVALID_SOCK;
+    }
+    freeaddrinfo(res);
+    return fd;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI ref_gw_worker(LPVOID arg)
+#else
+static void *ref_gw_worker(void *arg)
+#endif
+{
+    (void)arg;
+    while (!g_ref_gw_stop) {
+        bool enabled = false;
+        char host[64] = "";
+        uint16_t port = 20000;
+        char pwd[64] = "";
+        unsigned int gen = 0;
+
+        own_mutex_lock(&g_obs_mutex);
+        enabled = g_ref_gw_enabled;
+        safe_str_copy(host, sizeof(host), g_ref_gw_host);
+        port = g_ref_gw_port > 0 ? g_ref_gw_port : 20000;
+        safe_str_copy(pwd, sizeof(pwd), g_ref_gw_password);
+        gen = g_ref_gw_gen;
+        own_mutex_unlock(&g_obs_mutex);
+
+        if (!enabled || !host[0]) {
+            ref_sleep_ms(1000);
+            continue;
+        }
+
+        sock_t fd = ref_tcp_connect(host, port);
+        if (fd == INVALID_SOCK) {
+            own_server_log_event("BT_GW", "SYS", "connect_failed", host);
+            for (int w = 0; w < 10 && !g_ref_gw_stop; ++w) {
+                own_mutex_lock(&g_obs_mutex);
+                bool chg = (g_ref_gw_gen != gen || !g_ref_gw_enabled);
+                own_mutex_unlock(&g_obs_mutex);
+                if (chg) break;
+                ref_sleep_ms(500);
+            }
+            continue;
+        }
+
+        char rx_buf[1024];
+        size_t rx_len = 0;
+        rx_buf[0] = '\0';
+        char frame[OWN_MAX_FRAME_LEN];
+        const char *fail_stage = "init_ack";
+        bool ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+        if (ok && strcmp(frame, OWN_ACK) == 0) {
+            fail_stage = "send_mon";
+            ok = ref_send_all(fd, "*99*1##");
+        } else {
+            ok = false;
+        }
+        if (ok) {
+            fail_stage = "wait_auth";
+            ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+        }
+        bool already_in_mon = false;
+        if (ok && strcmp(frame, "*98*2##") == 0) {
+            /* F461/MHS1/C300X HMAC SHA-256 handshake:
+             * S->C: *98*2##  C->S: *#*1##  S->C: *#<Ra>##
+             * C->S: *#<Rb>*<digest>##  S->C: *#<srv_proof>##  C->S: *#*1##  S->C: *#*1## */
+            fail_stage = "hmac_ack_ra";
+            ok = ref_send_all(fd, OWN_ACK);
+            if (ok) {
+                fail_stage = "hmac_wait_ra";
+                ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+            }
+            char resp[300];
+            if (ok && pwd[0] && own_hmac_client_respond(pwd, frame, resp, sizeof(resp))) {
+                fail_stage = "hmac_send_resp";
+                ok = ref_send_all(fd, resp);
+                if (ok) {
+                    fail_stage = "hmac_wait_srv_proof";
+                    ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+                }
+                if (ok && strncmp(frame, "*#", 2) == 0 && strcmp(frame, OWN_ACK) != 0 && strcmp(frame, OWN_NACK) != 0) {
+                    fail_stage = "hmac_send_final_ack";
+                    ok = ref_send_all(fd, OWN_ACK);
+                    if (ok) {
+                        fail_stage = "hmac_wait_final_ack";
+                        ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+                        if (ok && strcmp(frame, OWN_ACK) != 0 && strcmp(frame, OWN_NACK) != 0) {
+                            /* Some gateways start streaming monitor events right after client final ACK */
+                            already_in_mon = true;
+                        }
+                    }
+                }
+            } else {
+                fail_stage = pwd[0] ? "hmac_bad_ra" : "hmac_no_pwd";
+                ok = false;
+            }
+        } else if (ok && strncmp(frame, "*#", 2) == 0 && strcmp(frame, OWN_ACK) != 0 && strcmp(frame, OWN_NACK) != 0) {
+            char resp[64];
+            if (pwd[0] && own_open_calc_pass(pwd, frame, resp, sizeof(resp))) {
+                fail_stage = "calcpass_send";
+                ok = ref_send_all(fd, resp);
+                if (ok) {
+                    fail_stage = "calcpass_wait_ack";
+                    ok = ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 5);
+                }
+            } else {
+                fail_stage = pwd[0] ? "calcpass_bad_pwd" : "calcpass_no_pwd";
+                ok = false;
+            }
+        }
+        if (ok && (already_in_mon || strcmp(frame, OWN_ACK) == 0)) {
+            own_server_log_event("BT_GW", "SYS", "monitor_connected", host);
+            if (already_in_mon) {
+                own_server_log_event("BT_GW", "MON", frame, host);
+            }
+            while (ref_read_frame(fd, rx_buf, &rx_len, sizeof(rx_buf), frame, sizeof(frame), gen, 0)) {
+                if (strcmp(frame, OWN_ACK) == 0 || strcmp(frame, OWN_NACK) == 0) continue;
+                own_server_log_event("BT_GW", "MON", frame, host);
+            }
+        } else {
+            char note_buf[128];
+            snprintf(note_buf, sizeof(note_buf), "%s (%s)", host, fail_stage);
+            own_server_log_event("BT_GW", "SYS", "auth_failed", note_buf);
+        }
+        close_sock(fd);
+        for (int w = 0; w < 10 && !g_ref_gw_stop; ++w) {
+            own_mutex_lock(&g_obs_mutex);
+            bool chg = (g_ref_gw_gen != gen || !g_ref_gw_enabled);
+            own_mutex_unlock(&g_obs_mutex);
+            if (chg) break;
+            ref_sleep_ms(500);
+        }
+    }
+#ifdef _WIN32
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static void ensure_ref_gw_thread(void) {
+    if (g_ref_gw_thread_started) return;
+    g_ref_gw_thread_started = true;
+    g_ref_gw_stop = false;
+#ifdef _WIN32
+    HANDLE th = CreateThread(NULL, 0, ref_gw_worker, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+#else
+    pthread_t th;
+    if (pthread_create(&th, NULL, ref_gw_worker, NULL) == 0) {
+        pthread_detach(th);
+    }
+#endif
+}
+
+void own_server_set_ref_gateway(bool enabled, const char *host, uint16_t port, const char *password) {
+    ensure_obs_mutex();
+    own_mutex_lock(&g_obs_mutex);
+    g_ref_gw_enabled = enabled;
+    safe_str_copy(g_ref_gw_host, sizeof(g_ref_gw_host), host ? host : "");
+    g_ref_gw_port = (port > 0) ? port : 20000;
+    safe_str_copy(g_ref_gw_password, sizeof(g_ref_gw_password), password ? password : "");
+    g_ref_gw_gen++;
+    if (enabled && g_ref_gw_host[0]) {
+        ensure_ref_gw_thread();
+    }
+    own_mutex_unlock(&g_obs_mutex);
 }
 
 void own_server_set_frame_cb(own_frame_log_cb_t cb, void *ctx) {
@@ -162,36 +451,66 @@ void own_server_log_event(const char *proto, const char *dir, const char *raw, c
     entry.seq = ++g_frame_seq;
     if (g_unknown_log_enabled) {
         bool is_err = (strcmp(entry.dir, "ERR") == 0);
+        bool is_btgw_mon = (strcmp(entry.proto, "BT_GW") == 0 && strcmp(entry.dir, "MON") == 0);
         if (is_err) {
             FILE *uf = fopen(g_unknown_log_path, "a");
             if (uf) {
                 fprintf(uf, "\n=== UNKNOWN FRAME seq=%llu ts_ms=%lld ===\n",
                         (unsigned long long)entry.seq, entry.ts_ms);
-                size_t prev_cnt = g_frame_ring_count < 5 ? g_frame_ring_count : 5;
-                size_t start_idx = (g_frame_ring_head + FRAME_RING_CAP - prev_cnt) % FRAME_RING_CAP;
-                for (size_t k = 0; k < prev_cnt; ++k) {
-                    const own_frame_log_entry_t *pe = &g_frame_ring[(start_idx + k) % FRAME_RING_CAP];
-                    fprintf(uf, "  [BEFORE-%zu] seq=%llu %-3s %-3s %s | %s\n",
-                            prev_cnt - k, (unsigned long long)pe->seq, pe->proto, pe->dir, pe->raw, pe->note);
+                size_t l_prev = g_local_ring_count < 5 ? g_local_ring_count : 5;
+                size_t l_start = (g_local_ring_head + FRAME_RING_CAP - l_prev) % FRAME_RING_CAP;
+                for (size_t k = 0; k < l_prev; ++k) {
+                    const own_frame_log_entry_t *pe = &g_local_ring[(l_start + k) % FRAME_RING_CAP];
+                    fprintf(uf, "  [LOCAL BEFORE-%zu] seq=%llu %-5s %-3s %s | %s\n",
+                            l_prev - k, (unsigned long long)pe->seq, pe->proto, pe->dir, pe->raw, pe->note);
                 }
-                fprintf(uf, "  [UNKNOWN ] seq=%llu %-3s %-3s %s | %s\n",
+                size_t b_prev = g_btgw_ring_count < 5 ? g_btgw_ring_count : 5;
+                size_t b_start = (g_btgw_ring_head + FRAME_RING_CAP - b_prev) % FRAME_RING_CAP;
+                for (size_t k = 0; k < b_prev; ++k) {
+                    const own_frame_log_entry_t *pe = &g_btgw_ring[(b_start + k) % FRAME_RING_CAP];
+                    fprintf(uf, "  [BT_GW BEFORE-%zu] seq=%llu %-5s %-3s %s | %s\n",
+                            b_prev - k, (unsigned long long)pe->seq, pe->proto, pe->dir, pe->raw, pe->note);
+                }
+                fprintf(uf, "  [UNKNOWN       ] seq=%llu %-5s %-3s %s | %s\n",
                         (unsigned long long)entry.seq, entry.proto, entry.dir, entry.raw, entry.note);
                 fclose(uf);
             }
-            g_unknown_after_left = 5;
-        } else if (g_unknown_after_left > 0) {
+            g_unknown_local_after_left = 5;
+            g_unknown_btgw_after_left = (g_ref_gw_enabled && g_ref_gw_host[0]) ? 5 : 0;
+        } else if (is_btgw_mon && g_unknown_btgw_after_left > 0) {
             FILE *uf = fopen(g_unknown_log_path, "a");
             if (uf) {
-                int after_num = 6 - g_unknown_after_left;
-                fprintf(uf, "  [AFTER +%d] seq=%llu %-3s %-3s %s | %s\n",
+                int after_num = 6 - g_unknown_btgw_after_left;
+                fprintf(uf, "  [BT_GW AFTER +%d] seq=%llu %-5s %-3s %s | %s\n",
                         after_num, (unsigned long long)entry.seq, entry.proto, entry.dir, entry.raw, entry.note);
-                if (g_unknown_after_left == 1) {
+                if (g_unknown_btgw_after_left == 1 && g_unknown_local_after_left == 0) {
                     fprintf(uf, "=== END UNKNOWN CONTEXT ===\n");
                 }
                 fclose(uf);
             }
-            g_unknown_after_left--;
+            g_unknown_btgw_after_left--;
+        } else if (!is_btgw_mon && strcmp(entry.proto, "BT_GW") != 0 && g_unknown_local_after_left > 0) {
+            FILE *uf = fopen(g_unknown_log_path, "a");
+            if (uf) {
+                int after_num = 6 - g_unknown_local_after_left;
+                fprintf(uf, "  [LOCAL AFTER +%d] seq=%llu %-5s %-3s %s | %s\n",
+                        after_num, (unsigned long long)entry.seq, entry.proto, entry.dir, entry.raw, entry.note);
+                if (g_unknown_local_after_left == 1 && g_unknown_btgw_after_left == 0) {
+                    fprintf(uf, "=== END UNKNOWN CONTEXT ===\n");
+                }
+                fclose(uf);
+            }
+            g_unknown_local_after_left--;
         }
+    }
+    if (strcmp(entry.proto, "BT_GW") == 0 && strcmp(entry.dir, "MON") == 0) {
+        g_btgw_ring[g_btgw_ring_head] = entry;
+        g_btgw_ring_head = (g_btgw_ring_head + 1) % FRAME_RING_CAP;
+        if (g_btgw_ring_count < FRAME_RING_CAP) g_btgw_ring_count++;
+    } else if (strcmp(entry.proto, "BT_GW") != 0) {
+        g_local_ring[g_local_ring_head] = entry;
+        g_local_ring_head = (g_local_ring_head + 1) % FRAME_RING_CAP;
+        if (g_local_ring_count < FRAME_RING_CAP) g_local_ring_count++;
     }
     g_frame_ring[g_frame_ring_head] = entry;
     g_frame_ring_head = (g_frame_ring_head + 1) % FRAME_RING_CAP;
@@ -1104,16 +1423,28 @@ int own_server_run(const char *bind_ip, uint16_t port, const char *password, scs
                 char own_evt[OWN_MAX_FRAME_LEN];
                 if (scs_to_own_ctx(&tx_ctx, &scs_rx, own_evt, sizeof(own_evt))) {
                     if (own_evt[0] != '\0' && !scs_is_bus_request(&scs_rx)) {
-                        own_server_log_event("OWN", "EVT", own_evt, "from SCS");
-                        own_mutex_lock(&g_obs_mutex);
-                        g_stats.own_evt_count++;
-                        own_mutex_unlock(&g_obs_mutex);
-                        if (g_verbose) {
-                            printf("[OWN EVT] %s\n", own_evt);
-                            fflush(stdout);
+                        const char *p = own_evt;
+                        while (*p) {
+                            const char *end = strstr(p, "##");
+                            if (!end) break;
+                            size_t flen = (size_t)(end + 2 - p);
+                            if (flen >= OWN_MAX_FRAME_LEN) flen = OWN_MAX_FRAME_LEN - 1;
+                            char single[OWN_MAX_FRAME_LEN];
+                            memcpy(single, p, flen);
+                            single[flen] = '\0';
+                            p = end + 2;
+
+                            own_server_log_event("OWN", "EVT", single, "from SCS");
+                            own_mutex_lock(&g_obs_mutex);
+                            g_stats.own_evt_count++;
+                            own_mutex_unlock(&g_obs_mutex);
+                            if (g_verbose) {
+                                printf("[OWN EVT] %s\n", single);
+                                fflush(stdout);
+                            }
+                            broadcast_monitor(clients, single);
+                            hometouch_on_own_event(single);
                         }
-                        broadcast_monitor(clients, own_evt);
-                        hometouch_on_own_event(own_evt);
                     }
                 } else if (!scs_is_bus_request(&scs_rx)) {
                     char hex[64];

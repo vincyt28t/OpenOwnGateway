@@ -325,6 +325,10 @@ static char *build_config_json(const gateway_config_t *cfg) {
     cJSON_AddBoolToObject(gw, "verbose", cfg->verbose);
     cJSON_AddNumberToObject(gw, "max_clients", cfg->max_clients > 0 ? cfg->max_clients : 16);
     cJSON_AddBoolToObject(gw, "unknown_log", cfg->unknown_log);
+    cJSON_AddBoolToObject(gw, "ref_gateway_enabled", cfg->ref_gateway_enabled);
+    cJSON_AddStringToObject(gw, "ref_gateway_host", cfg->ref_gateway_host);
+    cJSON_AddNumberToObject(gw, "ref_gateway_port", cfg->ref_gateway_port > 0 ? cfg->ref_gateway_port : 20000);
+    cJSON_AddStringToObject(gw, "ref_gateway_password", cfg->ref_gateway_password);
 
     cJSON *wg = cJSON_AddObjectToObject(root, "web_gui");
     cJSON_AddBoolToObject(wg, "enabled", cfg->web_gui.enabled);
@@ -461,6 +465,12 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
         if (cJSON_IsNumber(mc) && mc->valueint >= 1 && mc->valueint <= 32) next_p->max_clients = mc->valueint;
         const cJSON *ul = cJSON_GetObjectItemCaseSensitive(gw, "unknown_log");
         if (cJSON_IsBool(ul)) next_p->unknown_log = cJSON_IsTrue(ul);
+        const cJSON *rge = cJSON_GetObjectItemCaseSensitive(gw, "ref_gateway_enabled");
+        if (cJSON_IsBool(rge)) next_p->ref_gateway_enabled = cJSON_IsTrue(rge);
+        json_str(gw, "ref_gateway_host", next_p->ref_gateway_host, sizeof(next_p->ref_gateway_host));
+        const cJSON *rgp = cJSON_GetObjectItemCaseSensitive(gw, "ref_gateway_port");
+        if (cJSON_IsNumber(rgp) && rgp->valueint > 0 && rgp->valueint <= 65535) next_p->ref_gateway_port = (uint16_t)rgp->valueint;
+        json_secret(gw, "ref_gateway_password", next_p->ref_gateway_password, sizeof(next_p->ref_gateway_password));
     }
     const cJSON *wg = cJSON_GetObjectItemCaseSensitive(root, "web_gui");
     if (wg) {
@@ -615,6 +625,8 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
             snprintf(ulog, sizeof(ulog), "unknown_frames.log");
         }
         own_server_set_unknown_log(cfg->unknown_log, ulog);
+        own_server_set_ref_gateway(cfg->ref_gateway_enabled, cfg->ref_gateway_host,
+                                   cfg->ref_gateway_port, cfg->ref_gateway_password);
     }
     free(next_p);
     return ok;

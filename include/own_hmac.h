@@ -32,6 +32,16 @@ bool own_hmac_verify_and_prove(const char *password, const char *ra_hex,
                                const char *client_frame,
                                char *out_server_frame, size_t out_cap);
 
+/* Client-side HMAC response to a gateway's *#<128_digits_Ra>## challenge.
+ * Writes "*#<128_digits_Rb>*<128_digits_digest>##" to `out_client_frame`. */
+bool own_hmac_client_respond(const char *password, const char *ra_frame,
+                             char *out_client_frame, size_t out_cap);
+
+/* Legacy 32-bit OpenWebNet calcPass response to a numeric *#<nonce>## challenge.
+ * Writes "*#<encoded_uint32>##" to `out_frame`. */
+bool own_open_calc_pass(const char *password, const char *nonce_frame,
+                        char *out_frame, size_t out_cap);
+
 #ifdef __cplusplus
 }
 #endif
