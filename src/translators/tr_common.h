@@ -34,7 +34,6 @@ bool translate_who9(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who14(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who16(const own_frame_t *in, own_to_scs_result_t *out);
-bool translate_who17(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who18(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out);
 bool translate_who25(const own_frame_t *in, own_to_scs_result_t *out);

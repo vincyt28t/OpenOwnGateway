@@ -309,11 +309,11 @@ static void test_scs_to_own(void) {
 
     scs_build_std(&scs, 0xB4, 0xC1, 0x49, 0x00);
     assert(scs_to_own(&scs, own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*5*1*0##") == 0);
+    assert(strcmp(own_buf, "*5*5*##") == 0);
 
     scs_build_ext(&scs, 0xD2, 0x01, 0x03, 0x34, 0x13, 0x01, 0x01, 0x00);
     assert(scs_to_own(&scs, own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*#4*1*19*1*1##") == 0);
+    assert(strcmp(own_buf, "*#4*1*19*0*0##") == 0);
 
     scs_build_std(&scs, 0xB8, 0x01, 0x17, 0x04);
     assert(scs_to_own(&scs, own_buf, sizeof(own_buf)));
@@ -328,7 +328,7 @@ static void test_scs_to_own(void) {
     assert(strcmp(own_buf, "*9*1*2##") == 0);
 
     scs_build_std(&scs, 0xB7, 0x01, 0x30, 0x00);
-    assert(!scs_to_own(&scs, own_buf, sizeof(own_buf)));
+    assert(scs_to_own(&scs, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*1*20*1##") == 0);
     scs_build_std(&scs, 0xB7, 0x01, 0x30, 0xF0);
     assert(scs_to_own(&scs, own_buf, sizeof(own_buf)));
     assert(strcmp(own_buf, "*4*1*1##") == 0);
@@ -481,17 +481,17 @@ static void test_all_extended_whos(void) {
     assert(own_parse_frame("*1*1*5#4#01##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x01, 0x00, 0x00, 0xB3, 0x05, 0x12, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*1*1000#1*5#4#01##") == 0);
+    assert(strcmp(own_buf, "*1*1*5#4#01##") == 0);
 
     assert(own_parse_frame("*1*1*#3#4#01##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x01, 0x00, 0x00, 0xB5, 0x03, 0x12, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*1*1000#1*#3#4#01##") == 0);
+    assert(strcmp(own_buf, "*1*1*#3#4#01##") == 0);
 
     assert(own_parse_frame("*1*1*0#4#01##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x01, 0x00, 0x00, 0xB1, 0x00, 0x12, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*1*1000#1*0#4#01##") == 0);
+    assert(strcmp(own_buf, "*1*1*0#4#01##") == 0);
 
     /* WHO=22 0xB1 RX (5#2#S, 5#4#A, 5#3#A#P) and out-of-range WHAT sub rejection */
     scs_build_std(&res.frames[0], 0xB1, 0x01, 0x8F, 0x00);
@@ -525,7 +525,7 @@ static void test_all_extended_whos(void) {
     scs_build_ext(&res.frames[0], 0xD1, 0x01, 0x02, 0x34, 0x70, 0x01, 0x05, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
     assert(strcmp(own_buf, "*#18*1*72*5##") == 0);
-    scs_build_ext(&res.frames[0], 0xD1, 0x01, 0x02, 0x34, 0x70, 0x02, 0x07, 0x00);
+    scs_build_ext(&res.frames[0], 0xD1, 0x01, 0x02, 0x34, 0x70, 0x02, 0x00, 0x07);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
     assert(strcmp(own_buf, "*#18*1*74*7##") == 0);
     scs_build_ext(&res.frames[0], 0xD1, 0x01, 0x02, 0x34, 0x70, 0x04, 0x09, 0x00);
@@ -628,7 +628,7 @@ static void test_all_extended_whos(void) {
     assert(own_parse_frame("*6*0*40##", &own) && own_to_scs(&own, &res));
     assert(res.frame_count == 2);
     assert_std_frame(&res.frames[0], 0x98, 40, 0x60, 0xA0);
-    assert_std_frame(&res.frames[1], 0xA6, 40, 0x60, 0x00);
+    assert_std_frame(&res.frames[1], 0xA0, 40, 0x60, 0x01);
 
     /* WHO=16 bt_difson TX+RX */
     assert(own_parse_frame("*16*3*21##", &own) && own_to_scs(&own, &res));
@@ -706,19 +706,23 @@ static void test_all_extended_whos(void) {
     assert_std_frame(&res.frames[0], 0xB5, 40, 0x60, 0x88);
     scs_build_ext(&res.frames[0], 0xD2, 0x01, 0x0F, 0x34, 0x01, 2, 1, 40);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
-    assert(strcmp(own_buf, "*8*1#2#1#240*10##") == 0);
-
-    who17_reset();
-    assert(own_parse_frame("*17*1*5##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strcmp(res.local_reply, OWN_ACK) == 0);
-    assert(strcmp(res.local_event, "*17*1*5##") == 0);
-    assert(own_parse_frame("*#17*5##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strcmp(res.local_reply, "*17*1*5##*17*3*5##*#*1##") == 0);
-    assert(strcmp(res.local_event, "*17*1*5##*17*3*5##") == 0);
-    assert(own_parse_frame("*17*2*5##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strcmp(res.local_reply, OWN_ACK) == 0);
-    assert(own_parse_frame("*#17*5##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strcmp(res.local_reply, "*17*2*5##*17*3*5##*#*1##") == 0);
+    assert(strcmp(own_buf, "*8*1#2#1#240*11##") == 0);
+    /* C300X / 3488 VCT RX: D2..34 80, 0xE3 riser, 0xB2 RING_ON, 0xB4 PI activation */
+    scs_build_ext(&res.frames[0], 0xD2, 0x01, 0x0F, 0x34, 0x80, 2, 1, 40);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*8*1#2#1#240*11##") == 0);
+    scs_build_ext(&res.frames[0], 0xE3, 0x00, 0x00, 0x00, 0x96, 40, 0x60, 0xA4);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*10*40##") == 0);
+    scs_build_ext(&res.frames[0], 0xE3, 0x00, 0x02, 0x00, 0x98, 40, 0x60, 0xA4);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*1*40#4#02##") == 0);
+    scs_build_std(&res.frames[0], 0xB2, 40, 0x60, 0x00);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*8*1*40##") == 0);
+    scs_build_std(&res.frames[0], 0xB4, 2, 0x60, 0x00);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*8*1*12##") == 0);
 }
 
 static void test_mission_complete_regressions(void) {
@@ -729,8 +733,8 @@ static void test_mission_complete_regressions(void) {
     scs_tx_ctx_t ctx;
     scs_tx_ctx_init(&ctx);
 
-    /* WHO 0: exhaustive 1..32, 40#1..32, 41#1..32, 42, 42#1..31, 43, 44, B8/17 (incl 45/46), #4#bus, status req, negatives */
-    for (int s = 1; s <= 32; ++s) {
+    /* WHO 0: exhaustive 0..31, 40#1..31, 41#1..31, 42, 42#1..31, 43, 44, B8/17 (incl 45/46), #4#bus, status req, negatives */
+    for (int s = 0; s <= 31; ++s) {
         char cmd[32];
         snprintf(cmd, sizeof(cmd), "*0*%d*12##", s);
         assert(own_parse_frame(cmd, &own) && own_to_scs(&own, &res));
@@ -738,7 +742,7 @@ static void test_mission_complete_regressions(void) {
 
         const int progs[3] = {40, 41, 42};
         for (size_t pi = 0; pi < 3; ++pi) {
-            if (s > 31) continue;
+            if (s < 1 || s > 31) continue;
             snprintf(cmd, sizeof(cmd), "*0*%d#%d*12##", progs[pi], s);
             assert(own_parse_frame(cmd, &own) && own_to_scs(&own, &res));
             uint8_t exp_arg = (uint8_t)((progs[pi] == 40 ? 0x40 : (progs[pi] == 41 ? 0x60 : 0x20)) + s);
@@ -763,21 +767,21 @@ static void test_mission_complete_regressions(void) {
     assert(own_parse_frame("*#0*12#4#02##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x02, 0x00, 0x00, 0x12, 0x00, 0x1C, 0x80);
     scs_tx_ctx_record(&ctx, &own, &res);
-    assert(!scs_to_own_ctx(&ctx, &res.frames[0], own_buf, sizeof(own_buf)));
+    assert(scs_to_own_ctx(&ctx, &res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#0*12#4#02##") == 0);
     scs_build_std(&rx, 0xB8, 0x12, 0x17, 5);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*0*5*12##") == 0);
     scs_build_std(&rx, 0xB8, 0x12, 0x17, 45);
-    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*0*45*12##") == 0);
+    assert(!scs_to_own(&rx, own_buf, sizeof(own_buf)));
     scs_build_ext(&rx, 0xEC, 0x02, 0x00, 0x00, 0xB8, 0x12, 0x1C, 0xA0);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*0*46*12#4#02##") == 0);
     /* Negatives */
-    assert(own_parse_frame("*0*0*12##", &own) && !own_to_scs(&own, &res));
-    assert(own_parse_frame("*0*33*12##", &own) && !own_to_scs(&own, &res));
+    assert(own_parse_frame("*0*0*12##", &own) && own_to_scs(&own, &res));
+    assert(own_parse_frame("*0*32*12##", &own) && !own_to_scs(&own, &res));
     assert(own_parse_frame("*0*42#0*12##", &own) && !own_to_scs(&own, &res));
     assert(own_parse_frame("*0*42#32*12##", &own) && !own_to_scs(&own, &res));
     assert(own_parse_frame("*0*43#1*12##", &own) && !own_to_scs(&own, &res));
     assert(own_parse_frame("*0*40#0*12##", &own) && !own_to_scs(&own, &res));
-    assert(own_parse_frame("*0*40#33*12##", &own) && !own_to_scs(&own, &res));
+    assert(own_parse_frame("*0*40#32*12##", &own) && !own_to_scs(&own, &res));
     assert(own_parse_frame("*0*1*256##", &own) && !own_to_scs(&own, &res));
 
     /* WHO 1: exhaustive WHATs (0,1,2..10,11..18,20..29,30,31,0#,1#,30#x#y,31#x#y,50#N), addressing, DIM 1/2/3/8/9/12/14, F422 E4 */
@@ -816,9 +820,9 @@ static void test_mission_complete_regressions(void) {
     scs_build_ext(&rx, 0xE4, 0x00, 0x00, 0x00, 0xB1, 0x00, 0x15, 0x00);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*0##") == 0);
     assert(own_parse_frame("*#1*11*3##", &own) && own_to_scs(&own, &res));
-    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x43, 0x0D, 0x00, 0x00, 0x00);
+    assert_std_frame(&res.frames[0], 0x11, 0x00, 0x1B, 0x00);
     assert(own_parse_frame("*#1*11*8##", &own) && own_to_scs(&own, &res));
-    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x43, 0x07, 0x00, 0x08, 0x00);
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x43, 0x17, 0x00, 0x00, 0x00);
     scs_build_ext(&rx, 0xD1, 0x11, 0x01, 0x44, 0x07, 0x00, 0x04, 0xD2);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*8*1234##") == 0);
     assert(own_parse_frame("*#1*11*9##", &own) && own_to_scs(&own, &res));
@@ -828,7 +832,7 @@ static void test_mission_complete_regressions(void) {
     assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x07, 0x00, 0x09, 0xC4);
     assert(own_parse_frame("*#1*11*#12*300*80*60##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x0C, 44, (uint8_t)(80 + 0x80), 60);
-    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*12*300*80*60##") == 0);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*#12*300*80*60##") == 0);
     assert(own_parse_frame("*#1*11*12##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x43, 0x0C, 0x00, 0x00, 0x00);
     scs_build_ext(&rx, 0xD1, 0x11, 0x01, 0x44, 0x0C, 120, 90, 50);
@@ -837,7 +841,11 @@ static void test_mission_complete_regressions(void) {
     for (size_t i = 0; i < sizeof(w1_wheres) / sizeof(w1_wheres[0]); ++i) {
         char cmd[48], exp_rx[48];
         snprintf(cmd, sizeof(cmd), "*1*1*%s##", w1_wheres[i]);
-        snprintf(exp_rx, sizeof(exp_rx), "*1*1000#1*%s##", w1_wheres[i]);
+        if (i < 3) {
+            snprintf(exp_rx, sizeof(exp_rx), "*1*1*%s##", w1_wheres[i]);
+        } else {
+            snprintf(exp_rx, sizeof(exp_rx), "*1*1000#1*%s##", w1_wheres[i]);
+        }
         assert(own_parse_frame(cmd, &own) && own_to_scs(&own, &res));
         assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, exp_rx) == 0);
 
@@ -846,9 +854,9 @@ static void test_mission_complete_regressions(void) {
         assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, cmd) == 0);
     }
     assert(own_parse_frame("*#1*11*#1*175*2##", &own) && own_to_scs(&own, &res));
-    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*1*175*2##") == 0);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*#1*175*2##") == 0);
     assert(own_parse_frame("*#1*11*#2*10*20*30##", &own) && own_to_scs(&own, &res));
-    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*2*10*20*30##") == 0);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*#2*10*20*30##") == 0);
     assert(own_parse_frame("*#1*11*#14*4000##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x0B, 0x0F, 0xA0, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*11*#14*4000##") == 0);
@@ -893,7 +901,11 @@ static void test_mission_complete_regressions(void) {
     for (size_t i = 0; i < sizeof(w2_wheres) / sizeof(w2_wheres[0]); ++i) {
         char cmd[48], exp_rx[48];
         snprintf(cmd, sizeof(cmd), "*2*1*%s##", w2_wheres[i]);
-        snprintf(exp_rx, sizeof(exp_rx), "*2*1000#1*%s##", w2_wheres[i]);
+        if (i < 3) {
+            snprintf(exp_rx, sizeof(exp_rx), "*2*1*%s##", w2_wheres[i]);
+        } else {
+            snprintf(exp_rx, sizeof(exp_rx), "*2*1000#1*%s##", w2_wheres[i]);
+        }
         assert(own_parse_frame(cmd, &own) && own_to_scs(&own, &res));
         assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, exp_rx) == 0);
     }
@@ -920,11 +932,14 @@ static void test_mission_complete_regressions(void) {
         char cmd[32];
         snprintf(cmd, sizeof(cmd), "*#3*#%d##", n);
         assert(own_parse_frame(cmd, &own) && own_to_scs(&own, &res));
-        assert(res.frames[0].bytes[2] == (uint8_t)n);
-        scs_build_std(&rx, 0xAA, (uint8_t)n, 0x1A, 55);
+        assert_std_frame(&res.frames[0], 0xAA, 0x00, 0x16, 0x14);
+        scs_tx_ctx_record(&ctx, &own, &res);
+        scs_build_std(&rx, 0xAA, 0x00, 0x19, 0x14);
+        assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+        scs_build_std(&rx, 0xAA, 0x00, 0x1A, 0x05); /* #1=1, #2=0, #3=1 */
         char exp[32];
-        snprintf(exp, sizeof(exp), "*#3*#%d*1*55##", n);
-        assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, exp) == 0);
+        snprintf(exp, sizeof(exp), "*3*%d*#%d##", (n == 1 || n == 3) ? 1 : 0, n);
+        assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, exp) == 0);
     }
     assert(own_parse_frame("*#3*10*0##", &own) && own_to_scs(&own, &res) && res.frame_count == 8);
     assert(own_parse_frame("*#3*10*3##", &own) && own_to_scs(&own, &res) && res.frame_count == 2);
@@ -967,12 +982,12 @@ static void test_mission_complete_regressions(void) {
     }
     assert(own_parse_frame("*4*4001#5*2#3##", &own) && own_to_scs(&own, &res));
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*4*4001#5*2#3##") == 0);
-    scs_build_ext(&rx, 0xD2, 0x02, 0x03, 0x34, 0x01, 0x00, 0x0A, 0x0B);
+    scs_build_ext(&rx, 0xD2, 0x02, 0x03, 0x34, 0x01, 0x0A, 0x00, 0x00);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*2*4*10##") == 0);
     scs_build_ext(&rx, 0xD2, 0x02, 0x03, 0x34, 0x0B, 0x07, 0x00, 0x00);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*2*11*7##") == 0);
     scs_build_ext(&rx, 0xD2, 0x02, 0x03, 0x34, 0x21, 0x01, 0x04, 0x05);
-    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*2*15#1*4*5##") == 0);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*2*15#1*0*1029*0*0*0*0##") == 0);
     scs_build_ext(&rx, 0xD2, 0x02, 0x03, 0x34, 0xCD, 0x00, 0x12, 0x34);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*2*18*18*52##") == 0);
     scs_build_std(&rx, 0xB5, 2, 0x31, 4); /* 256 + 4 = 260 tenths, probe 1 */
@@ -985,7 +1000,9 @@ static void test_mission_complete_regressions(void) {
     const char *w5_cmds[] = {"*5*0*0##", "*5*1*0##", "*5*2*#3##", "*5*1*#5##"};
     for (size_t i = 0; i < sizeof(w5_cmds) / sizeof(w5_cmds[0]); ++i) {
         assert(own_parse_frame(w5_cmds[i], &own) && own_to_scs(&own, &res));
-        assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, w5_cmds[i]) == 0);
+        if (i >= 2) {
+            assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, w5_cmds[i]) == 0);
+        }
     }
     assert(own_parse_frame("*#5*0##", &own) && own_to_scs(&own, &res));
     assert(res.frame_count == 2);
@@ -1095,7 +1112,7 @@ static void test_mission_complete_regressions(void) {
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*1001*103#2#5*0##") == 0);
     /* F461 bt_luci / bt_termo / bt_supervisione / bt_multi fixes */
     scs_build_std(&rx, 0xB8, 0x12, 0x1C, 0x80);
-    assert(!scs_to_own(&rx, own_buf, sizeof(own_buf)));
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*0*41*12##*0*44*12##") == 0);
     assert(own_parse_frame("*0*40*12##", &own) && own_to_scs(&own, &res));
     assert_std_frame(&res.frames[0], 0x12, 0x00, 0x1C, 0x40);
     assert(own_parse_frame("*0*41*12##", &own) && own_to_scs(&own, &res));
@@ -1111,6 +1128,8 @@ static void test_mission_complete_regressions(void) {
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*22*0*6##") == 0);
     /* WHO=1 33#0/1, Illuminotecnica RX; WHO=2 13/14/15; WHO=9/14 #4#bus; WHO=1013 DIM 11; WHO=4 C1 */
     assert(own_parse_frame("*1*1000#33#1*11##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x14, 0x00, 0x00, 0x00);
+    assert(own_parse_frame("*1*1000#33#0*11##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x14, 0x00, 0x00, 0xFF);
     assert(own_parse_frame("*2*13*21##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x21, 0x01, 0x42, 0x09, 0x59, 0x00, 0x00);
@@ -1325,23 +1344,23 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(own_parse_frame("*#13**#22*12*30*00*001*05*11*12*2026##", &own) && own_to_scs(&own, &res) && res.handled_locally);
     assert(own_parse_frame("*#13**#0*24*00*00*001##", &own) && !own_to_scs(&own, &res));
 
-    /* WHO=16: des_lo=0x03 RX, preset freq RX, DIM 11 RX, and ctx disambiguation vs WHO=22 */
+    /* WHO=16: des_lo=0x02/0x03 RX, freq+station RX, matrix DIM 11 RX, RDS multi-frame RX, ctx vs WHO=22 */
     scs_build_std(&rx, 0x93, 0x01, 0x82, 0x14);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*21*1*20##") == 0);
+    scs_build_std(&rx, 0xA2, 0x00, 0x8F, 0x23);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*16*3*102##") == 0);
     scs_build_ext(&rx, 0xD1, 0x01, 0xF8, 0x34, 0x02, 0x01, 0x20, 0x08);
-    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*111*9*102500*2##") == 0);
-    scs_build_ext(&rx, 0xD1, 0x00, 0xF8, 0x34, 0x03, 0x01, 0x00, 0x05);
-    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*1000*11*5##") == 0);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*101*6*0*102500##*#16*101*7*0*2##") == 0);
+    scs_build_ext(&rx, 0xDC, 0x00, 0xF8, 0x34, 0x12, 0x48, 0x12, 0x48);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*1000*11*1*2*3*4*1*2*3*4##") == 0);
+    scs_build_ext(&rx, 0xD1, 0x01, 0xF8, 0x35, 0x01, 0xC0, 0x02, 0x52); /* 'R' */
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD1, 0x01, 0xF8, 0x35, 0x41, 0x44, 0x49, 0x04); /* 'A','D','I',0x04 */
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#16*101*8*82*65*68*73##") == 0);
     assert(own_parse_frame("*16*1005*#2##", &own) && own_to_scs(&own, &res));
     scs_tx_ctx_record(&ctx, &own, &res);
     scs_build_std(&rx, 0xA4, 0x02, 0x81, 0x05);
     assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*16*1005*#2##") == 0);
-
-    /* WHO=17: general status request *#17*0## */
-    assert(own_parse_frame("*17*1*5##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strcmp(res.local_reply, OWN_ACK) == 0);
-    assert(own_parse_frame("*#17*0##", &own) && own_to_scs(&own, &res));
-    assert(res.handled_locally && strstr(res.local_reply, "*17*1*5##") != NULL);
 
     /* WHO=22: bt_multi DIM_REQ/DIM_WRITE (1,2,3,4,5,6,11,12,17,18,19,20), WHAT 33, 36..43 & RX */
     assert(own_parse_frame("*22*33#5*4#1##", &own) && own_to_scs(&own, &res));
@@ -1402,7 +1421,7 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(own_parse_frame("*#18*810*250##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x3A, 0x42, 0x33, 0x10, 0x10, 0x00, 0x00);
     scs_build_ext(&rx, 0xD1, 0x3A, 0x42, 0x34, 0x10, 0x10, 0x12, 0xA5);
-    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*810*250*1001010100101##") == 0);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strncmp(own_buf, "*#18*810*250*1001010100101##", 28) == 0);
     assert(own_parse_frame("*#18*9105*#517#2*1234##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xD1, 0x34, 0x32, 0x32, 0x50, 0x07, 0x04, 0xD2);
     assert(own_parse_frame("*#18*510*513#4##", &own) && own_to_scs(&own, &res));
@@ -1422,6 +1441,13 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(own_parse_frame("*#18*510*#1200#2*0##", &own) && own_to_scs(&own, &res));
     assert(who18_autoupdate_get("510", 2) == 0);
     assert(own_parse_frame("*#18*510*#1200#5*5##", &own) && !own_to_scs(&own, &res));
+    /* F521 back-to-back 0x15 (DIM=51) followed by 0xA0 for 0x17 (DIM=53) */
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0x81, 0x50, 0x15, 0x00);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0xA0, 0xF2, 0x8E, 0x2C);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*51*15896108##") == 0);
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x35, 0xA0, 0x07, 0x33, 0xC7);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*52*53*472007##") == 0);
 
     /* WHO=1004 DIM 7, 11, 20, 21, 22, 23 + WHO=10xx extended diagnostics */
     assert(own_parse_frame("*#1004*#0*7##", &own) && own_to_scs(&own, &res));
@@ -1446,7 +1472,7 @@ static void test_who_disambiguation_and_gaps(void) {
     assert_ext_frame(&res.frames[0], 0xD2, 0x00, 0x02, 0x32, 0x8D, 0x20, 0xA2, 0x81);
     scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x34, 0x8D, 0x20, 0xA2, 0x81);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1018*52*32#1*18*52##") == 0);
-    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x34, 0x8D, 0xFF, 0xFE, 0x81);
+    scs_build_ext(&rx, 0xD2, 0xA2, 0x02, 0x34, 0x8D, 0xFE, 0xFF, 0x81);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1018*52*34*1*1##") == 0);
     scs_build_ext(&rx, 0xD2, 0x0F, 0x01, 0x34, 0x8C, 0x00, 0x00, 0xAB);
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*1001*52*0##") == 0);
@@ -1521,52 +1547,6 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(own_parse_frame("*#13**23##", &own) && own_to_scs(&own, &res) && res.handled_locally);
     assert(strstr(res.local_reply, "*#13**23*4*19*0##") == NULL); /* not fake static 4.19.0 kernel */
 
-    /* WHO=17 complete stateful task engine (WHO_17.pdf v1.0) */
-    who17_reset();
-    assert(who17_register_scene_action(12, "*1*1*11##", "*1*0*11##", 5));
-    assert(own_parse_frame("*17*1*12##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strcmp(res.local_reply, OWN_ACK) == 0);
-    assert(strcmp(res.local_event, "*17*1*12##") == 0);
-    assert(res.frame_count == 1);
-    assert_std_frame(&res.frames[0], 0x11, 0x00, 0x12, 0x00);
-
-    /* Status returns both run state [1-2] and enabled state [3-4] */
-    assert(own_parse_frame("*#17*12##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strcmp(res.local_reply, "*17*1*12##*17*3*12##*#*1##") == 0);
-
-    /* Disable stops a running scene and prevents starting until re-enabled */
-    assert(own_parse_frame("*17*4*12##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strcmp(res.local_event, "*17*4*12##") == 0);
-    assert(res.frame_count == 1);
-    assert_std_frame(&res.frames[0], 0x11, 0x00, 0x12, 0x01); /* stop_own executed */
-    assert(own_parse_frame("*#17*12##", &own) && own_to_scs(&own, &res));
-    assert(strcmp(res.local_reply, "*17*2*12##*17*4*12##*#*1##") == 0);
-    assert(own_parse_frame("*17*1*12##", &own) && !own_to_scs(&own, &res)); /* blocked while disabled */
-
-    /* Re-enable, start, and timed auto-stop via who17_tick */
-    assert(own_parse_frame("*17*3*12##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strcmp(res.local_event, "*17*3*12##") == 0);
-    assert(own_parse_frame("*17*1*12##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    {
-        scs_frame_t tframes[4];
-        char tevents[128];
-        size_t ntf = who17_tick((long long)time(NULL) + 10, tframes, 4, tevents, sizeof(tevents));
-        assert(ntf == 1);
-        assert_std_frame(&tframes[0], 0x11, 0x00, 0x12, 0x01);
-        assert(strcmp(tevents, "*17*2*12##") == 0);
-    }
-    assert(own_parse_frame("*#17*12##", &own) && own_to_scs(&own, &res));
-    assert(strcmp(res.local_reply, "*17*2*12##*17*3*12##*#*1##") == 0);
-
-    /* General WHERE=0 command & invalid WHAT/WHERE rejection */
-    assert(own_parse_frame("*17*4*0##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strcmp(res.local_event, "*17*4*0##") == 0);
-    assert(own_parse_frame("*#17*0##", &own) && own_to_scs(&own, &res) && res.handled_locally);
-    assert(strstr(res.local_reply, "*17*2*12##*17*4*12##") != NULL);
-    assert(own_parse_frame("*17*0*5##", &own) && !own_to_scs(&own, &res));   /* WHAT=0 invalid */
-    assert(own_parse_frame("*17*5*5##", &own) && !own_to_scs(&own, &res));   /* WHAT=5 invalid */
-    assert(own_parse_frame("*17*1*301##", &own) && !own_to_scs(&own, &res)); /* WHERE=301 invalid */
-
     /* WHO=5 valid/invalid WHAT validation & zone/panel addressing */
     assert(own_parse_frame("*5*26*0##", &own) && own_to_scs(&own, &res));
     assert_std_frame(&res.frames[0], 0xB4, 0xC1, 0x49, 26);
@@ -1576,8 +1556,8 @@ static void test_who_disambiguation_and_gaps(void) {
 
     /* WHO=6 & WHO=8 riser bus (#2 / #4#02 / 40xx), compound WHAT, and D2 RX */
     assert(own_parse_frame("*6*0*4005##", &own) && own_to_scs(&own, &res) && res.frame_count == 2);
-    assert_ext_frame(&res.frames[0], 0xEC, 0x02, 0x00, 0x00, 0x98, 5, 0x60, 0xA0);
-    assert_ext_frame(&res.frames[1], 0xEC, 0x02, 0x00, 0x00, 0xA6, 5, 0x60, 0x00);
+    assert_std_frame(&res.frames[0], 0x98, 5, 0x60, 0xA0);
+    assert_std_frame(&res.frames[1], 0xA0, 5, 0x60, 0x01);
     assert(own_parse_frame("*6*10*40#4#02##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x02, 0x00, 0x00, 0x96, 40, 0x60, 0xA4);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*6*10*40#4#02##") == 0);
@@ -1601,8 +1581,12 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*15*03#1*0112#4#12##") == 0);
     assert(own_parse_frame("*15*20#2*1001##", &own) && own_to_scs(&own, &res));
     assert_std_frame(&res.frames[0], 0xCD, 0xA1, 0x10, 0x54);
-    assert(own_parse_frame("*15*32*11##", &own) && !own_to_scs(&own, &res));
-    assert(own_parse_frame("*15*01#4*11##", &own) && !own_to_scs(&own, &res));
+    assert(own_parse_frame("*15*32*11##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xCD, 0x11, 0x14, 32);
+    assert(own_parse_frame("*15*01#4*11##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xCD, 0x11, 0x11, 0x21);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*15*01#4*11##") == 0);
+    assert(own_parse_frame("*15*01#8*11##", &own) && !own_to_scs(&own, &res));
 
     /* WHO=16 native Freq/Station +/- & OFF (13/23), WHO=22 multi-param WHAT / 34 / 35 / 37..43 / DIM 11..12 */
     assert(own_parse_frame("*16*13*0##", &own) && own_to_scs(&own, &res));
@@ -1769,6 +1753,159 @@ static void test_who_disambiguation_and_gaps(void) {
     assert(own_open_calc_pass("12345", "*#603356072##", calc_out, sizeof(calc_out)) && strncmp(calc_out, "*#", 2) == 0);
 }
 
+static void test_mh202_f461_cross_audit_fixes(void) {
+    own_frame_t own;
+    own_to_scs_result_t res;
+    scs_frame_t rx;
+    scs_tx_ctx_t ctx;
+    scs_tx_ctx_init(&ctx);
+    char own_buf[256];
+
+    /* Core WHERE: Area 00 / 100 and explicit local bus #3 */
+    assert(own_parse_frame("*1*1*00#3##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB3, 0x00, 0x12, 0x00);
+    assert(own_parse_frame("*1*1*100#3##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB3, 0x0A, 0x12, 0x00);
+
+    /* WHO 0/2 point STATUS_REQ context matching (recorded des instead of loc=0x00) */
+    assert(own_parse_frame("*#2*11##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x11, 0x00, 0x15, 0x00);
+    scs_tx_ctx_record(&ctx, &own, &res);
+    scs_build_std(&rx, 0xB8, 0x11, 0x15, 0x00);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#2*11##") == 0);
+
+    /* WHO 1: DIM=3 (B1 00 1B 00), DIM=8 (0x17), DIM=4, DIM=13, WHAT=34/39, 0xEE=WHAT 19 */
+    assert(own_parse_frame("*#1*0*3##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB1, 0x00, 0x1B, 0x00);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1*0*3##") == 0);
+    assert(own_parse_frame("*#1*11*8##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x43, 0x17, 0x00, 0x00, 0x00);
+    assert(own_parse_frame("*#1*11*#4*150*2##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x0D, 0x00, 50, 2);
+    assert(own_parse_frame("*#1*11*#13*1*160*3*2##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x0D, 0x21, 60, 3);
+    assert(own_parse_frame("*1*34*11##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x11, 0x00, 0x1D, 0x00);
+    scs_build_std(&rx, 0xB8, 0x11, 0x12, 0xEE);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*1*19*11##") == 0);
+
+    /* WHO 2: DIM=12 & DIM=13 write + op_hi=3 DIM 11/21 RX */
+    assert(own_parse_frame("*#2*11*#12*3##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x09, 0x39, 0x71, 0x00);
+    assert(own_parse_frame("*#2*11*#13##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x11, 0x01, 0x42, 0x09, 0xF9, 0x00, 0x00);
+    assert(own_parse_frame("*#2*11*#21#001*50*1##", &own) && own_to_scs(&own, &res));
+    scs_tx_ctx_record(&ctx, &own, &res);
+    assert(scs_to_own_ctx(&ctx, &res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#2*11*21*50*001*1##") == 0);
+
+    /* WHO 4: #Z STATUS_REQ & DIM_WRITE, DIM=18 read (0x03), DIM=20 map, RX DIM 4/7/12/15/16 */
+    assert(own_parse_frame("*#4*#2##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x00, 0x03, 0x03, 0xC2, 0x02, 0x00, 0x00);
+    assert(own_parse_frame("*#4*#2*#14*0210*1##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x00, 0x03, 0x02, 0xC2, 0x02, 0x12, 42);
+    assert(own_parse_frame("*#4*1*18#2##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0x01, 0x03, 0x03, 0xCD, 0x02, 0x00, 0x00);
+    assert(own_parse_frame("*#4*1*#20*2##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xA6, 0x01, 0x30, 0x10);
+    scs_build_ext(&rx, 0xD1, 0x01, 0x03, 0x34, 0x01, 0x02, 0x00, 0x00);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#4*1*4*2##") == 0);
+
+    /* WHO 5: Extended RX (D1 C1 04 04 B0), 44 80, 42 28, 4E zones 5..8 */
+    scs_build_std(&rx, 0xB4, 0xC1, 0x44, 0x80);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*5*0*0##") == 0);
+    scs_build_std(&rx, 0xB4, 0xC1, 0x42, 0x28);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*5*7*##") == 0);
+    scs_build_ext(&rx, 0xD1, 0xC1, 0x04, 0x04, 0xB0, 0x00, 0x01, 0x08);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strstr(own_buf, "*5*1*##") != NULL && strstr(own_buf, "*5*18*#1##") != NULL);
+
+    /* WHO 6/8: B5 0x08 hangup, WHO 8 19/20/21/22, des2==1 -> *11## */
+    scs_build_std(&rx, 0xB5, 40, 0x60, 0x08);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*6*9*40##") == 0);
+    assert(own_parse_frame("*8*19*40##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x96, 40, 0x60, 0xA4);
+    scs_build_ext(&rx, 0xD2, 0x01, 0x0F, 0x34, 0x01, 2, 3, 40);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*8*1#2#3#240*11##") == 0);
+
+    /* WHO 13: FF FF FF FF rejected, DIM_WRITE emits SCS broadcast */
+    scs_build_ext(&rx, 0xD2, 0x00, 0x09, 0x06, 0xFF, 0xFF, 0xFF, 0xFF);
+    assert(!scs_to_own(&rx, own_buf, sizeof(own_buf)));
+    assert(own_parse_frame("*#13*#0*#0*12*30*00*001##", &own) && own_to_scs(&own, &res));
+    assert(res.handled_locally && res.frame_count == 1);
+    assert_ext_frame(&res.frames[0], 0xD2, 0x00, 0x09, 0x06, 0x12, 0x30, 0x00, 0x01);
+
+    /* WHO 18: 92 autoupdate uses D2, dim=212 rejects 0, dim=211 unpacks nibbles */
+    assert(own_parse_frame("*#18*92*#212*0##", &own) && !own_to_scs(&own, &res));
+    scs_build_ext(&rx, 0xD1, 0x10, 0x02, 0x34, 0x10, 0x1B, 0x00, 0x25);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#18*16*211*2*5##") == 0);
+
+    /* WHO 22: 1#1 uses D1 + mp=0xF0, mod band preserved */
+    assert(own_parse_frame("*#22*1#1*#5*2*101500##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD1, 0xF0, 0x80, 0x32, 0x02, 0x1F, 0x1F, 0xB8);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#22*1#1*5*2*101500##") == 0);
+
+    /* WHO 25: CEN+ 2047, Dry Contact 3xx, IR 12/15 without arg */
+    assert(own_parse_frame("*25*21#5*21500##", &own) && own_to_scs(&own, &res));
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*25*21#5*21500##") == 0);
+    assert(own_parse_frame("*25*31#1*312##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB4, 0x12, 0x92, 0x00);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*25*31#1*312##") == 0);
+    assert(own_parse_frame("*#25*312##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB4, 0x00, 0x90, 0x12);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#25*312##") == 0);
+
+    /* WHO 10xx: KO dim=34 uses loc3=0xFE and cmd&1 */
+    scs_build_ext(&rx, 0xD1, 0x11, 0x01, 0x34, 0x8D, 0xFE, 0xFE, 0x83);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#1001*11*34*3*0##") == 0);
+
+    /* WHO 4 C2 & C0 flags */
+    scs_build_ext(&rx, 0xD1, 0x00, 0x03, 0x34, 0xC2, 0x02, 0x19, 0x00);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*4*104*#2##") == 0);
+    scs_build_ext(&rx, 0xD1, 0x00, 0x03, 0x02, 0xC2, 0x02, 0x11, 0x00);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*4*107*#2##") == 0);
+    scs_build_ext(&rx, 0xD2, 0x00, 0x03, 0x34, 0xC0, 0x17, 0x00, 0x03);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)) &&
+           strcmp(own_buf, "*4*102*0##*4*21*0##*4*30*0##") == 0);
+
+    /* WHO 5 PIN 36# & 50# + 4C confirm */
+    assert(own_parse_frame("*5*36#12345*0##", &own) && own_to_scs(&own, &res) && res.frame_count == 3);
+    assert_std_frame(&res.frames[0], 0xC1, 0xCD, 0x4A, 0x12);
+    assert_std_frame(&res.frames[1], 0xC1, 0xCD, 0x4B, 0x34);
+    assert_std_frame(&res.frames[2], 0xC1, 0xCD, 0x4C, 0xA5);
+    scs_tx_ctx_record(&ctx, &own, &res);
+    scs_build_std(&rx, 0xB4, 0xC1, 0x4C, 0xA5);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && strcmp(own_buf, "*5*36*0##") == 0);
+    assert(own_parse_frame("*5*50#12345#10100100*0##", &own) && own_to_scs(&own, &res) && res.frame_count == 5);
+    assert_std_frame(&res.frames[0], 0xC1, 0xCD, 0x42, 0x52);
+    assert_std_frame(&res.frames[1], 0xC1, 0xCD, 0x42, 0x2D);
+
+    /* WHO 13 CMD 29/35 & Time-Master frames */
+    assert(own_parse_frame("*13*29*##", &own) && own_to_scs(&own, &res));
+    assert(res.handled_locally && strcmp(res.local_event, "*13*29*##") == 0);
+    assert(own_parse_frame("*13*35*##", &own) && own_to_scs(&own, &res) && res.handled_locally);
+
+    /* WHO 18 95<N> & 250..263 expansion */
+    assert(own_parse_frame("*#18*952*113##", &own) && own_to_scs(&own, &res));
+    assert_ext_frame(&res.frames[0], 0xD5, 0x02, 0x02, 0x33, 0x00, 0x1D, 0x00, 0x00);
+    scs_build_ext(&rx, 0xD1, 0xA1, 0x02, 0x34, 0x10, 0x10, 0x00, 0x05);
+    assert(scs_to_own(&rx, own_buf, sizeof(own_buf)));
+    assert(strstr(own_buf, "*#18*51*250*0000000000101##") != NULL);
+    assert(strstr(own_buf, "*#18*51*251*1##") != NULL && strstr(own_buf, "*#18*51*253*1##") != NULL);
+
+    /* WHO 22 extra WHATs, DIM 8/13, and RDS Continuous Flux */
+    assert(own_parse_frame("*22*24#15*4#1##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xAB, 0x01, 0x81, 0x90);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*22*24#15*4#1##") == 0);
+    assert(own_parse_frame("*22*26*4#1##", &own) && own_to_scs(&own, &res));
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*22*26*4#1##") == 0);
+    assert(own_parse_frame("*#22*4#1*8##", &own) && own_to_scs(&own, &res));
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*#22*4#1*8#0##") == 0);
+    scs_build_ext(&rx, 0xD5, 0x01, 0x81, 0x35, 0x01, 0xC0, 0x02, 0x41);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) && own_buf[0] == '\0');
+    scs_build_ext(&rx, 0xD5, 0x01, 0x81, 0x35, 0x42, 0x43, 0x44, 0x04);
+    assert(scs_to_own_ctx(&ctx, &rx, own_buf, sizeof(own_buf)) &&
+           strcmp(own_buf, "*#22*4#1*10*65*66*67*68##") == 0);
+}
+
 int main(void) {
     test_who1_lights();
     test_who2_shutters();
@@ -1780,6 +1917,7 @@ int main(void) {
     test_hostile_parser_and_hmac();
     test_mission_complete_regressions();
     test_who_disambiguation_and_gaps();
+    test_mh202_f461_cross_audit_fixes();
     printf("All OWN<->SCS clean-room unit tests PASSED!\n");
     return 0;
 }

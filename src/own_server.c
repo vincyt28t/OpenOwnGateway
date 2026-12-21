@@ -79,6 +79,16 @@ static char g_unknown_log_path[260] = "unknown_frames.log";
 static int g_unknown_local_after_left = 0;
 static int g_unknown_btgw_after_left = 0;
 
+static own_mutex_t g_deep_log_mutex;
+static bool g_deep_log_mutex_ready = false;
+static bool g_deep_log_enabled = false;
+static char g_deep_log_path[260] = "deep_frames.log";
+static char g_deep_log_ht_path[260] = "deep_hometouch.log";
+static char g_deep_log_whos[128] = "";
+static char g_deep_log_exclude_whos[128] = "";
+static bool g_deep_log_include_btgw = false;
+static bool g_deep_log_include_ht = false;
+
 static bool g_ref_gw_enabled = false;
 static char g_ref_gw_host[64] = "";
 static uint16_t g_ref_gw_port = 20000;
@@ -91,6 +101,10 @@ static void ensure_obs_mutex(void) {
     if (!g_obs_mutex_ready) {
         own_mutex_init(&g_obs_mutex);
         g_obs_mutex_ready = true;
+    }
+    if (!g_deep_log_mutex_ready) {
+        own_mutex_init(&g_deep_log_mutex);
+        g_deep_log_mutex_ready = true;
     }
 }
 
@@ -427,6 +441,164 @@ void own_server_set_ref_gateway(bool enabled, const char *host, uint16_t port, c
     own_mutex_unlock(&g_obs_mutex);
 }
 
+void own_server_set_deep_log(bool enabled, const char *log_path, const char *ht_log_path,
+                             const char *include_whos, const char *exclude_whos,
+                             bool include_btgw, bool include_ht) {
+    ensure_obs_mutex();
+    own_mutex_lock(&g_deep_log_mutex);
+    g_deep_log_enabled = enabled;
+    safe_str_copy(g_deep_log_path, sizeof(g_deep_log_path),
+                  (log_path && log_path[0]) ? log_path : "deep_frames.log");
+    safe_str_copy(g_deep_log_ht_path, sizeof(g_deep_log_ht_path),
+                  (ht_log_path && ht_log_path[0]) ? ht_log_path : "deep_hometouch.log");
+    safe_str_copy(g_deep_log_whos, sizeof(g_deep_log_whos), include_whos ? include_whos : "");
+    safe_str_copy(g_deep_log_exclude_whos, sizeof(g_deep_log_exclude_whos), exclude_whos ? exclude_whos : "");
+    g_deep_log_include_btgw = include_btgw;
+    g_deep_log_include_ht = include_ht;
+    own_mutex_unlock(&g_deep_log_mutex);
+}
+
+static bool deep_list_has_who(const char *list, int who) {
+    if (!list || !*list || who < 0) return false;
+    const char *p = list;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+        if (!*p) break;
+        char *endp = NULL;
+        long v = strtol(p, &endp, 10);
+        if (endp == p) {
+            while (*p && *p != ',' && *p != ';' && *p != ' ' && *p != '\t') p++;
+            continue;
+        }
+        if ((int)v == who) return true;
+        p = endp;
+    }
+    return false;
+}
+
+static bool deep_who_allowed_locked(int who) {
+    if (g_deep_log_exclude_whos[0] && who >= 0 && deep_list_has_who(g_deep_log_exclude_whos, who)) {
+        return false;
+    }
+    if (g_deep_log_whos[0]) {
+        return (who >= 0) && deep_list_has_who(g_deep_log_whos, who);
+    }
+    return true;
+}
+
+static int deep_extract_own_who(const char *raw) {
+    if (!raw || raw[0] != '*') return -1;
+    const char *p = raw + 1;
+    if (*p == '#') {
+        p++;
+        /* Ignore ACK/NACK (*#*1## / *#*0##) */
+        if (*p == '*') return -1;
+    }
+    if (*p < '0' || *p > '9') return -1;
+    char *endp = NULL;
+    long v = strtol(p, &endp, 10);
+    if (endp == p || (*endp != '*' && *endp != '#')) return -1;
+    if (v < 0 || v > 9999) return -1;
+    if (v == 98 || v == 99) return -1;
+    return (int)v;
+}
+
+static int deep_extract_scs_who(const scs_frame_t *f) {
+    if (!f) return -1;
+    if (f->len == SCS_EXT_LEN) {
+        uint8_t sys = (uint8_t)(f->bytes[3] & 0x0F);
+        switch (sys) {
+            case 0x01: return 1;
+            case 0x02: return 18;
+            case 0x03: return 4;
+            case 0x04: return 5;
+            case 0x05: return 27;
+            case 0x06: return 8;
+            case 0x08: return 22;
+            case 0x0F: return 13;
+            default:   return -1;
+        }
+    }
+    if (f->len == SCS_STD_LEN) {
+        uint8_t des = f->bytes[1];
+        if (des == 0xB3 || des == 0xB5 || des == 0x00 || (des >= 0x10 && des <= 0xAF)) {
+            if (f->bytes[3] == 0x12 || f->bytes[3] == 0x15 || f->bytes[3] == 0x00 || f->bytes[3] == 0x01) {
+                return 1;
+            }
+        }
+        if (des == 0xB4 || des == 0x96 || des == 0xA6 || des == 0xB6) return 4;
+        if (des == 0xB8) return 0;
+        if (des == 0xB7 || des == 0xAA) return 3;
+        if (des == 0xCD) return 15;
+    }
+    return -1;
+}
+
+static void deep_format_ts(long long ts_ms, char *out, size_t cap) {
+    time_t sec = (time_t)(ts_ms / 1000LL);
+    int ms = (int)(ts_ms % 1000LL);
+    if (ms < 0) ms = 0;
+    struct tm tmv;
+#ifdef _WIN32
+    localtime_s(&tmv, &sec);
+#else
+    localtime_r(&sec, &tmv);
+#endif
+    snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d.%03d",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec, ms);
+}
+
+static void deep_log_write(const char *proto, const char *dir, int who, const char *raw, const char *note) {
+    ensure_obs_mutex();
+    if (!proto || !dir || !raw) return;
+    bool is_ht = (strcmp(proto, "HT") == 0);
+    bool is_btgw = (strcmp(proto, "BT_GW") == 0);
+
+    own_mutex_lock(&g_deep_log_mutex);
+    if (!g_deep_log_enabled) {
+        own_mutex_unlock(&g_deep_log_mutex);
+        return;
+    }
+    if (is_ht) {
+        if (!g_deep_log_include_ht) {
+            own_mutex_unlock(&g_deep_log_mutex);
+            return;
+        }
+        char ts[80];
+        deep_format_ts(now_epoch_ms(), ts, sizeof(ts));
+        FILE *fp = fopen(g_deep_log_ht_path, "a");
+        if (fp) {
+            fprintf(fp, "%s | HT %-3s | %s | %s\n", ts, dir, raw, note ? note : "");
+            fclose(fp);
+        }
+        own_mutex_unlock(&g_deep_log_mutex);
+        return;
+    }
+    if (is_btgw && !g_deep_log_include_btgw) {
+        own_mutex_unlock(&g_deep_log_mutex);
+        return;
+    }
+    if (!deep_who_allowed_locked(who)) {
+        own_mutex_unlock(&g_deep_log_mutex);
+        return;
+    }
+    char ts[80];
+    deep_format_ts(now_epoch_ms(), ts, sizeof(ts));
+    FILE *fp = fopen(g_deep_log_path, "a");
+    if (fp) {
+        if (who >= 0) {
+            fprintf(fp, "%s | %-5s %-3s | WHO=%-4d | %s | %s\n",
+                    ts, proto, dir, who, raw, note ? note : "");
+        } else {
+            fprintf(fp, "%s | %-5s %-3s | WHO=-    | %s | %s\n",
+                    ts, proto, dir, raw, note ? note : "");
+        }
+        fclose(fp);
+    }
+    own_mutex_unlock(&g_deep_log_mutex);
+}
+
 void own_server_set_frame_cb(own_frame_log_cb_t cb, void *ctx) {
     ensure_obs_mutex();
     own_mutex_lock(&g_obs_mutex);
@@ -520,6 +692,12 @@ void own_server_log_event(const char *proto, const char *dir, const char *raw, c
     own_mutex_unlock(&g_obs_mutex);
 
     if (cb) cb(&entry, cb_ctx);
+    if (strcmp(entry.proto, "OWN") == 0 || strcmp(entry.proto, "BT_GW") == 0) {
+        int who = deep_extract_own_who(entry.raw);
+        deep_log_write(entry.proto, entry.dir, who, entry.raw, entry.note);
+    } else if (strcmp(entry.proto, "HT") == 0) {
+        deep_log_write("HT", entry.dir, -1, entry.raw, entry.note);
+    }
 }
 
 size_t own_server_get_recent_frames(uint64_t after_seq, own_frame_log_entry_t *out, size_t max_entries) {
@@ -590,6 +768,11 @@ static void log_scs_frame(const char *tag, const scs_frame_t *f, const char *not
     format_scs_hex(f, hex, sizeof(hex));
     const char *dir = (tag && strstr(tag, "RX")) ? "RX" : "TX";
     own_server_log_event("SCS", dir, hex, note ? note : tag);
+    if (strcmp(dir, "TX") == 0) {
+        int tx_who = deep_extract_own_who(note);
+        if (tx_who < 0) tx_who = deep_extract_scs_who(f);
+        deep_log_write("SCS", "TX", tx_who, hex, note ? note : tag);
+    }
     ensure_obs_mutex();
     own_mutex_lock(&g_obs_mutex);
     if (strcmp(dir, "RX") == 0) g_stats.scs_rx_count++;
@@ -1064,6 +1247,10 @@ static bool scs_is_bus_request(const scs_frame_t *f) {
         if ((des1 == 0xD1 || des1 == 0xD2) && (loc1 == 0x42 || (des1 == 0xD1 && loc1 == 0x32)) &&
             f->bytes[5] >= 0x80 && f->bytes[5] <= 0x8F) return true;
         if (des1 == 0xD0 && (loc1 & 0x0F) == 0x03) return true;
+        if (des1 == 0xD2 && f->bytes[2] == 0x00 && f->bytes[3] == 0x09 &&
+            (loc1 == 0x06 || loc1 == 0x07) &&
+            f->bytes[5] == 0xFF && f->bytes[6] == 0xFF &&
+            f->bytes[7] == 0xFF && f->bytes[8] == 0xFF) return true;
         if (des1 == 0xD1 && sys_lo == 0x03 && loc1 == 0x02) return true;
     }
     return false;
@@ -1155,7 +1342,7 @@ int own_server_run(const char *bind_ip, uint16_t port, const char *password, scs
             }
         }
 
-        struct timeval tv = {0, 50000}; /* 50 ms tick */
+        struct timeval tv = {0, dev ? 10000 : 50000}; /* 10 ms tick with SCSGate, 50 ms dry-run */
         int n = select((int)(max_fd + 1), &rfds, &wfds, NULL, &tv);
         if (n < 0) {
 #ifndef _WIN32
@@ -1276,21 +1463,6 @@ int own_server_run(const char *bind_ip, uint16_t port, const char *password, scs
             time_t limit = (clients[i].mode == SESS_MONITOR) ? MONITOR_IDLE_TIMEOUT_SEC : IDLE_TIMEOUT_SEC;
             if ((now - clients[i].last_active) > limit) {
                 drop_client(&clients[i]);
-            }
-        }
-
-        {
-            scs_frame_t tick17_frames[8];
-            char tick17_events[1024];
-            size_t n17 = who17_tick((long long)now, tick17_frames, 8,
-                                    tick17_events, sizeof(tick17_events));
-            if (dev) {
-                for (size_t p = 0; p < n17; ++p) {
-                    scsgate_send_frame(dev, &tick17_frames[p]);
-                }
-            }
-            if (tick17_events[0] != '\0') {
-                broadcast_monitor(clients, tick17_events);
             }
         }
 
@@ -1420,8 +1592,27 @@ int own_server_run(const char *bind_ip, uint16_t port, const char *password, scs
             while ((pr = scsgate_poll_frame(dev, &scs_rx)) == 1) {
                 serial_err_streak = 0;
                 log_scs_frame("SCS RX", &scs_rx, NULL);
+                if (scs_rx.len == SCS_EXT_LEN && scs_rx.bytes[1] == 0xD2 && scs_rx.bytes[2] == 0x00 &&
+                    scs_rx.bytes[3] == 0x09 && scs_rx.bytes[4] == 0x07 &&
+                    scs_rx.bytes[5] == 0xFF && scs_rx.bytes[6] == 0xFF &&
+                    scs_rx.bytes[7] == 0xFF && scs_rx.bytes[8] == 0xFF) {
+                    scs_frame_t dt_frames[2];
+                    size_t n_dt = who13_build_datetime_frames(dt_frames);
+                    for (size_t k = 0; k < n_dt; ++k) {
+                        log_scs_frame("SCS TX", &dt_frames[k], "WHO13 Time-Master");
+                        scsgate_send_frame(dev, &dt_frames[k]);
+                    }
+                }
                 char own_evt[OWN_MAX_FRAME_LEN];
-                if (scs_to_own_ctx(&tx_ctx, &scs_rx, own_evt, sizeof(own_evt))) {
+                bool decoded_ok = scs_to_own_ctx(&tx_ctx, &scs_rx, own_evt, sizeof(own_evt));
+                {
+                    char rx_hex[64];
+                    format_scs_hex(&scs_rx, rx_hex, sizeof(rx_hex));
+                    int rx_who = (decoded_ok && own_evt[0] != '\0') ? deep_extract_own_who(own_evt) : -1;
+                    if (rx_who < 0) rx_who = deep_extract_scs_who(&scs_rx);
+                    deep_log_write("SCS", "RX", rx_who, rx_hex, (decoded_ok && own_evt[0] != '\0') ? own_evt : "SCS RX");
+                }
+                if (decoded_ok) {
                     if (own_evt[0] != '\0' && !scs_is_bus_request(&scs_rx)) {
                         const char *p = own_evt;
                         while (*p) {

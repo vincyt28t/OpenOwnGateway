@@ -7,8 +7,8 @@
 ## 1. Hardware Interface & SCS Bus Protocol (Essential)
 
 ### SCSGate / ESP_SCSGATE
-- **Author:** Guido Piovene
-- **Documentation & Project:** [Guido Piovene — ESP_SCSGATE / SCSGate](http://guidopic.altervista.org/esp_scsgate/espscsgate.pdf) (`usb_scsgate_v81.pdf`, `appunti_scs.pdf`, PIC18F26K80 hardware schematic / SCS bus interface)
+- **Author:** Guido Pagani
+- **Documentation & Project:** [Guido Pagani — ESP_SCSGATE / SCSGate](https://guidopic.altervista.org/esp_scsgate/panoramica.pdf) (`usb_scsgate_v81.pdf`, `appunti_scs.pdf`, PIC18F26K80 hardware schematic / SCS bus interface)
 - **Community Python / HA Ecosystem:** [`flavio/scsgate`](https://github.com/flavio/scsgate)
 - **Role in OpenOwnGateway:** **Core hardware/serial component.** OpenOwnGateway cannot physically communicate with the BTicino SCS bus without the **SCSGate** module and its serial protocol (`115200 8N1`, init `@\x16`, `@MA`, `@F2`/`@F3`, `@Y3`, `@b`, TX `@W`, RX `@r`).
 

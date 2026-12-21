@@ -285,6 +285,34 @@ int main(int argc, char **argv) {
         own_server_set_unknown_log(cfg.unknown_log, ulog);
         own_server_set_ref_gateway(cfg.ref_gateway_enabled, cfg.ref_gateway_host,
                                    cfg.ref_gateway_port, cfg.ref_gateway_password);
+        {
+            char dlog[300] = {0}, dhlog[300] = {0};
+            const char *base_dir = cfg.config_path;
+            for (int which = 0; which < 2; ++which) {
+                char *dst = (which == 0) ? dlog : dhlog;
+                const char *custom = (which == 0) ? cfg.deep_log_path : cfg.deep_log_ht_path;
+                const char *fname = (which == 0) ? "deep_frames.log" : "deep_hometouch.log";
+                size_t flen = strlen(fname) + 1;
+                if (custom[0]) {
+                    snprintf(dst, 300, "%s", custom);
+                } else if (base_dir[0]) {
+                    snprintf(dst, 300, "%s", base_dir);
+                    char *sl = strrchr(dst, '/');
+                    char *bs = strrchr(dst, '\\');
+                    char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
+                    if (sep && (size_t)(dst + 300 - (sep + 1)) >= flen) {
+                        snprintf(sep + 1, (size_t)(dst + 300 - (sep + 1)), "%s", fname);
+                    } else {
+                        snprintf(dst, 300, "%s", fname);
+                    }
+                } else {
+                    snprintf(dst, 300, "%s", fname);
+                }
+            }
+            own_server_set_deep_log(cfg.deep_log_enabled, dlog, dhlog,
+                                    cfg.deep_log_whos, cfg.deep_log_exclude_whos,
+                                    cfg.deep_log_include_btgw, cfg.deep_log_include_ht);
+        }
     }
 #ifdef _WIN32
     if (gui_mode) {

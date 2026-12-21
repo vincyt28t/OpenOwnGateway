@@ -12,7 +12,7 @@ bool translate_who3(const own_frame_t *in, own_to_scs_result_t *out) {
         if (in->where[0] == '#') {
             int n = 0;
             if (!tr_parse_int_range(in->where + 1, 1, 8, &n)) return false;
-            scs_build_std(&out->frames[out->frame_count++], 0xAA, (uint8_t)n, 0x16, 0x14);
+            scs_build_std(&out->frames[out->frame_count++], 0xAA, 0x00, 0x16, 0x14);
             return true;
         }
         int where_val = 0;
@@ -51,6 +51,39 @@ bool translate_who3(const own_frame_t *in, own_to_scs_result_t *out) {
 
     if (in->type != OWN_TYPE_CMD) {
         return false;
+    }
+    /* MH202 libplug_alarm_tr: WHAT=36#<5-digit PIN> (disarm) & WHAT=50#<5-digit PIN>#<8-bit zones> (arm) */
+    if ((strncmp(in->what, "36#", 3) == 0 || strncmp(in->what, "50#", 3) == 0) &&
+        (in->where[0] == '\0' || strcmp(in->where, "0") == 0)) {
+        bool is_50 = (in->what[0] == '5');
+        const char *pin = in->what + 3;
+        for (int i = 0; i < 5; ++i) {
+            if (pin[i] < '0' || pin[i] > '9') return false;
+        }
+        uint8_t d[5];
+        for (int i = 0; i < 5; ++i) d[i] = (uint8_t)(pin[i] - '0');
+        if (is_50) {
+            if (pin[5] != '#') return false;
+            const char *zstr = pin + 6;
+            if (strlen(zstr) != 8) return false;
+            uint8_t low = 0, high = 0;
+            for (int i = 0; i < 4; ++i) {
+                if (zstr[i] != '0' && zstr[i] != '1') return false;
+                if (zstr[i] == '1') low |= (uint8_t)(1U << i);
+            }
+            for (int i = 0; i < 4; ++i) {
+                if (zstr[4 + i] != '0' && zstr[4 + i] != '1') return false;
+                if (zstr[4 + i] == '1') high |= (uint8_t)(1U << i);
+            }
+            scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x42, (uint8_t)((low << 4) | 0x02));
+            scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x42, (uint8_t)((high << 4) | 0x0D));
+        } else {
+            if (pin[5] != '\0') return false;
+        }
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4A, (uint8_t)((d[0] << 4) | d[1]));
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4B, (uint8_t)((d[2] << 4) | d[3]));
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4C, (uint8_t)(0xA0 | d[4]));
+        return true;
     }
     int what = 0;
     if (!tr_parse_int_range(in->what, 0, 3, &what)) {
@@ -136,7 +169,7 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
         if (!tr_parse_int_range(in->where + 1, 0, 99, &z)) {
             return false;
         }
-        if (z > 0 && in->type == OWN_TYPE_CMD) {
+        if (z > 0) {
             zone = (uint8_t)z;
             has_explicit_subzone = true;
         } else {
@@ -169,9 +202,6 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
             if (sub < 0 || sub > 9) return false;
             scs_build_ext(&out->frames[out->frame_count++], 0xD1, des2, 0x03, 0x03, 0xCD, (uint8_t)sub, 0x00, 0x00);
             return true;
-        }
-        if (in->dim == 15 && !has_explicit_subzone && strcmp(in->where, "0") != 0 && in->where[0] != '#') {
-            return false;
         }
         return false;
     }
@@ -254,16 +284,26 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
     if (tr_parse_three_ints(in->what, '#', 112, 312, 30, 400, 0, 99, &w_b, &w_t, &w_m)) {
         if ((w_b == 112 || w_b == 212 || w_b == 312) && (w_t % 5) == 0) {
             uint8_t op = (w_b == 112) ? 0x19 : (w_b == 212 ? 0x29 : 0x09);
-            scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                          op, (uint8_t)(w_t / 5), (uint8_t)w_m);
+            if (has_explicit_subzone) {
+                scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                              zone, op, (uint8_t)(w_t / 5));
+            } else {
+                scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                              op, (uint8_t)(w_t / 5), (uint8_t)w_m);
+            }
             return true;
         }
     }
     if (tr_parse_two_ints(in->what, '#', 110, 310, 30, 400, &w_b, &w_t)) {
         if ((w_b == 110 || w_b == 210 || w_b == 310) && (w_t % 5) == 0) {
             uint8_t op = (w_b == 110) ? 0x19 : (w_b == 210 ? 0x29 : 0x09);
-            scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                          op, (uint8_t)(w_t / 5), 0x00);
+            if (has_explicit_subzone) {
+                scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                              zone, op, (uint8_t)(w_t / 5));
+            } else {
+                scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                              op, (uint8_t)(w_t / 5), 0x00);
+            }
             return true;
         }
     }
@@ -277,8 +317,13 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
             uint8_t ret_p = (uint8_t)(prog_num - 1);
             if ((w_base == 115 || w_base == 215 || w_base == 315) && w_base < 1000) {
                 uint8_t op = (w_base == 115) ? 0x14 : (w_base == 215 ? 0x24 : 0x04);
-                scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                              op, ret_p, 0x00);
+                if (has_explicit_subzone) {
+                    scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                                  zone, op, ret_p);
+                } else {
+                    scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                                  op, ret_p, 0x00);
+                }
                 return true;
             }
             if (w_base == 3000) {
@@ -337,8 +382,13 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
     }
     if (what == 115 || what == 215 || what == 315) {
         uint8_t op = (what == 115) ? 0x14 : (what == 215 ? 0x24 : 0x04);
-        scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                      op, 0x00, 0x00);
+        if (has_explicit_subzone) {
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                          zone, op, 0x00);
+        } else {
+            scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                          op, 0x00, 0x00);
+        }
         return true;
     }
     if (what == 3000) {
@@ -367,8 +417,13 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
         else op = (kind == 1) ? 0x01 : 0x03;
         uint8_t p = (num == 0) ? ((what == 3100 || what == 3200) ? 0xFF : 0x00) : (uint8_t)(num - 1);
         if (num == 0 && (what == 1100 || what == 2100)) p = 0x00;
-        scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                      op, p, 0x00);
+        if (has_explicit_subzone) {
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                          zone, op, p);
+        } else {
+            scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                          op, p, 0x00);
+        }
         return true;
     }
     /* Daily heating/cool/generic legacy 1301..1316 / 2301..2316 / 3301..3316 */
@@ -376,8 +431,13 @@ static bool translate_who4_central(const own_frame_t *in, own_to_scs_result_t *o
         int mode = what / 1000;
         int prog = (what % 100) - 1;
         uint8_t op = (mode == 1) ? 0x13 : (mode == 2 ? 0x23 : 0x03);
-        scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
-                      op, (uint8_t)prog, 0x00);
+        if (has_explicit_subzone) {
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, 0x00, 0x03, 0x02, 0xC2,
+                          zone, op, (uint8_t)prog);
+        } else {
+            scs_build_ext(&out->frames[out->frame_count++], des1, des2, 0x03, 0x02, 0xC1,
+                          op, (uint8_t)prog, 0x00);
+        }
         return true;
     }
     return false;
@@ -590,7 +650,12 @@ bool translate_who4(const own_frame_t *in, own_to_scs_result_t *out) {
                 return true;
             }
             case 17: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0x11); return true;
-            case 18: scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0xCD, 0x01, 0x00, 0x00); return true;
+            case 18: {
+                int sub = in->has_dim_sub ? in->dim_sub : 1;
+                if (sub < 0 || sub > 9) return false;
+                scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x03, 0xCD, (uint8_t)sub, 0x00, 0x00);
+                return true;
+            }
             case 19: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0x13); return true;
             case 20: scs_build_std(&out->frames[out->frame_count++], 0xA9, zone, 0x30, 0x10); return true;
             case 27: scs_build_std(&out->frames[out->frame_count++], 0x99, zone, 0x30, 0xF1); return true;
@@ -639,6 +704,11 @@ bool translate_who4(const own_frame_t *in, own_to_scs_result_t *out) {
             return true;
         }
         if (in->dim == 20 && (in->val_count == 1 || in->val_count == 2)) {
+            static const uint8_t k_act_map[23] = {
+                0x01, 0x00, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22,
+                0x23, 0x2F, 0x30, 0x31, 0x32, 0x3F, 0x24, 0x25,
+                0x26, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45
+            };
             int v0 = 0, v1 = 0;
             uint8_t arg = 0;
             if (in->val_count == 2) {
@@ -648,10 +718,49 @@ bool translate_who4(const own_frame_t *in, own_to_scs_result_t *out) {
             } else {
                 if (!tr_parse_int_range(in->values[0], 0, 200, &v0)) return false;
                 if (v0 >= 100) arg = (uint8_t)(0x80 + (v0 - 100));
-                else if (v0 <= 22) arg = (v0 == 0) ? 0x01 : ((v0 == 1) ? 0x00 : (uint8_t)v0);
+                else if (v0 <= 22) arg = k_act_map[v0];
                 else return false;
             }
             scs_build_std(&out->frames[out->frame_count++], 0xA6, zone, 0x30, arg);
+            return true;
+        }
+        if (in->dim == 2 && in->val_count == 1) {
+            int val = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 1999, &val)) return false;
+            uint16_t raw = (uint16_t)((val >= 1000) ? (0x8000U | (unsigned)(val - 1000)) : (unsigned)val);
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0x0C,
+                          (uint8_t)((raw >> 8) & 0xFF), (uint8_t)(raw & 0xFF), 0x00);
+            return true;
+        }
+        if (in->dim == 3 && in->val_count == 1) {
+            int tenths = 0;
+            if (!tr_parse_int_range(in->values[0], 30, 400, &tenths) || (tenths % 5) != 0) return false;
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0x0F,
+                          (uint8_t)(tenths / 5), 0x00, 0x00);
+            return true;
+        }
+        if ((in->dim == 4 || in->dim == 5) && in->val_count == 1) {
+            int v0 = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 255, &v0)) return false;
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02,
+                          (uint8_t)(in->dim == 4 ? 0x01 : 0x02), (uint8_t)v0, 0x00, 0x00);
+            return true;
+        }
+        if (in->dim == 7 && in->val_count == 2) {
+            int v0 = 0, v1 = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 255, &v0) ||
+                !tr_parse_int_range(in->values[1], 0, 255, &v1)) return false;
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0x05,
+                          (uint8_t)v0, (uint8_t)v1, 0x00);
+            return true;
+        }
+        if (in->dim == 21 && in->val_count == 3) {
+            int v0 = 0, v1 = 0, v2 = 0;
+            if (!tr_parse_int_range(in->values[0], 0, 255, &v0) ||
+                !tr_parse_int_range(in->values[1], 0, 255, &v1) ||
+                !tr_parse_int_range(in->values[2], 0, 255, &v2)) return false;
+            scs_build_ext(&out->frames[out->frame_count++], 0xD1, zone, 0x03, 0x02, 0x17,
+                          (uint8_t)v0, (uint8_t)v1, (uint8_t)v2);
             return true;
         }
         return false;
@@ -715,6 +824,39 @@ bool translate_who5(const own_frame_t *in, own_to_scs_result_t *out) {
     }
     if (in->type != OWN_TYPE_CMD) {
         return false;
+    }
+    /* MH202 libplug_alarm_tr: WHAT=36#<5-digit PIN> (disarm) & WHAT=50#<5-digit PIN>#<8-bit zones> (arm) */
+    if ((strncmp(in->what, "36#", 3) == 0 || strncmp(in->what, "50#", 3) == 0) &&
+        (in->where[0] == '\0' || strcmp(in->where, "0") == 0)) {
+        bool is_50 = (in->what[0] == '5');
+        const char *pin = in->what + 3;
+        for (int i = 0; i < 5; ++i) {
+            if (pin[i] < '0' || pin[i] > '9') return false;
+        }
+        uint8_t d[5];
+        for (int i = 0; i < 5; ++i) d[i] = (uint8_t)(pin[i] - '0');
+        if (is_50) {
+            if (pin[5] != '#') return false;
+            const char *zstr = pin + 6;
+            if (strlen(zstr) != 8) return false;
+            uint8_t low = 0, high = 0;
+            for (int i = 0; i < 4; ++i) {
+                if (zstr[i] != '0' && zstr[i] != '1') return false;
+                if (zstr[i] == '1') low |= (uint8_t)(1U << i);
+            }
+            for (int i = 0; i < 4; ++i) {
+                if (zstr[4 + i] != '0' && zstr[4 + i] != '1') return false;
+                if (zstr[4 + i] == '1') high |= (uint8_t)(1U << i);
+            }
+            scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x42, (uint8_t)((low << 4) | 0x02));
+            scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x42, (uint8_t)((high << 4) | 0x0D));
+        } else {
+            if (pin[5] != '\0') return false;
+        }
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4A, (uint8_t)((d[0] << 4) | d[1]));
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4B, (uint8_t)((d[2] << 4) | d[3]));
+        scs_build_std(&out->frames[out->frame_count++], 0xC1, 0xCD, 0x4C, (uint8_t)(0xA0 | d[4]));
+        return true;
     }
     int what = 0;
     if (!tr_parse_int_range(in->what, 0, 31, &what) || !who5_is_valid_what(what)) {

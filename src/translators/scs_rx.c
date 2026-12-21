@@ -20,7 +20,7 @@ static bool format_who22_where(uint8_t tp, uint8_t mp, uint8_t r, char *out, siz
         snprintf(out, cap, "%u", (unsigned)mp);
         return true;
     }
-    if (tp == 0x09 && mp == 0x00 && r == 0x00) {
+    if (tp == 0x09 && mp == 0xF0 && r == 0x00) {
         snprintf(out, cap, "1#1");
         return true;
     }
@@ -33,6 +33,10 @@ static bool format_who22_where(uint8_t tp, uint8_t mp, uint8_t r, char *out, siz
         return true;
     }
     if (tp == 0x0B && mp == 0x00 && r == 0x00) {
+        snprintf(out, cap, "0");
+        return true;
+    }
+    if (tp == 0x0B && mp == 0xF0 && r == 0x00) {
         snprintf(out, cap, "5#1");
         return true;
     }
@@ -77,10 +81,8 @@ static void format_who12_area(uint8_t area, char *out, size_t cap) {
     }
 }
 
-bool tr_rx_who1_who2_arg(uint8_t arg, const char *where, const char *bus_sfx,
-                         char *out_own, size_t out_cap) {
-    const char *pfx = (bus_sfx == NULL || bus_sfx[0] != '\0') ? "1000#" : "";
-    const char *sfx = bus_sfx ? bus_sfx : "";
+static bool tr_rx_who1_who2_arg_pfx(uint8_t arg, const char *where, const char *pfx,
+                                   const char *sfx, char *out_own, size_t out_cap) {
     if (arg == 0x00) {
         snprintf(out_own, out_cap, "*1*%s1*%s%s##", pfx, where, sfx);
         return true;
@@ -97,7 +99,7 @@ bool tr_rx_who1_who2_arg(uint8_t arg, const char *where, const char *bus_sfx,
         snprintf(out_own, out_cap, "*1*%s%d*%s%s##", pfx, (arg == 0x03) ? 30 : 31, where, sfx);
         return true;
     }
-    if (arg == 0x0E) {
+    if (arg == 0xEE) {
         snprintf(out_own, out_cap, "*1*%s19*%s%s##", pfx, where, sfx);
         return true;
     }
@@ -129,16 +131,23 @@ bool tr_rx_who1_who2_arg(uint8_t arg, const char *where, const char *bus_sfx,
     return false;
 }
 
+bool tr_rx_who1_who2_arg(uint8_t arg, const char *where, const char *bus_sfx,
+                         char *out_own, size_t out_cap) {
+    const char *pfx = (bus_sfx == NULL) ? "1000#" : "";
+    const char *sfx = bus_sfx ? bus_sfx : "";
+    return tr_rx_who1_who2_arg_pfx(arg, where, pfx, sfx, out_own, out_cap);
+}
+
 static bool tr_rx_who0_cmd(uint8_t des, uint8_t loc, uint8_t cmd, uint8_t arg, const char *bus_sfx,
                            char *out_own, size_t out_cap) {
     const char *sfx = bus_sfx ? bus_sfx : "";
     char where[16];
-    if (des == 0xB8 && cmd == 0x17) {
+    if (des == 0xB8 && cmd == 0x17 && (arg >> 5) == 0) {
         tr_format_scs_addr(loc, where, sizeof(where));
-        snprintf(out_own, out_cap, "*0*%u*%s%s##", (unsigned)arg, where, sfx);
+        snprintf(out_own, out_cap, "*0*%u*%s%s##", (unsigned)(arg & 0x1F), where, sfx);
         return true;
     }
-    if (loc == 0x00 && cmd == 0x14 && arg >= 1 && arg <= 32) {
+    if (loc == 0x00 && cmd == 0x14 && arg <= 31) {
         tr_format_scs_addr(des, where, sizeof(where));
         snprintf(out_own, out_cap, "*0*%u*%s%s##", (unsigned)arg, where, sfx);
         return true;
@@ -146,6 +155,17 @@ static bool tr_rx_who0_cmd(uint8_t des, uint8_t loc, uint8_t cmd, uint8_t arg, c
     if (cmd == 0x1C && (des == 0xB8 || loc == 0x00 || sfx[0] != '\0')) {
         uint8_t addr = (des == 0xB8) ? loc : ((loc == 0x00) ? des : loc);
         tr_format_scs_addr(addr, where, sizeof(where));
+        if (des == 0xB8 && (arg & 0xF0) == 0x80) {
+            int w1 = (arg & 0x02) ? 40 : 41;
+            int w2 = (arg & 0x01) ? 43 : 44;
+            snprintf(out_own, out_cap, "*0*%d*%s%s##*0*%d*%s%s##",
+                     w1, where, sfx, w2, where, sfx);
+            return true;
+        }
+        if (loc == 0x00 && arg == 0x80) {
+            snprintf(out_own, out_cap, "*#0*%s%s##", where, sfx);
+            return true;
+        }
         if (arg == 0x00) {
             snprintf(out_own, out_cap, "*0*42*%s%s##", where, sfx);
             return true;
@@ -158,7 +178,7 @@ static bool tr_rx_who0_cmd(uint8_t des, uint8_t loc, uint8_t cmd, uint8_t arg, c
             snprintf(out_own, out_cap, "*0*44*%s%s##", where, sfx);
             return true;
         }
-        if (arg >= 0x21 && arg <= 0x3F) {
+        if (arg >= 0x20 && arg <= 0x3F) {
             snprintf(out_own, out_cap, "*0*42#%u*%s%s##", (unsigned)(arg - 0x20), where, sfx);
             return true;
         }
@@ -238,12 +258,20 @@ static bool tr_rx_who6_vct(uint8_t des, uint8_t loc, uint8_t arg, const char *bu
         snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA0) ? 0 : 1, (unsigned)loc, sfx);
         return true;
     }
-    if (des == 0xA6) {
+    if (des == 0xA0 || des == 0xA6) {
         snprintf(out_own, out_cap, "*6*31*%u%s##", (unsigned)loc, sfx);
         return true;
     }
-    if (des == 0xB5 && arg == 0x88) {
+    if (des == 0xB5 && (arg == 0x88 || arg == 0x08)) {
         snprintf(out_own, out_cap, "*6*9*%u%s##", (unsigned)loc, sfx);
+        return true;
+    }
+    if (des == 0xB2) {
+        snprintf(out_own, out_cap, "*8*1*%u%s##", (unsigned)loc, sfx);
+        return true;
+    }
+    if (des == 0xB4) {
+        snprintf(out_own, out_cap, "*8*1*1%u%s##", (unsigned)loc, sfx);
         return true;
     }
     return false;
@@ -265,7 +293,10 @@ static bool tr_rx_who15_cen(uint8_t loc, uint8_t cmd, uint8_t arg, const char *b
             snprintf(out_own, out_cap, "*15*%02u*%s%s##", (unsigned)btn, where, sfx);
             return true;
         }
-        if (mode <= 3) {
+        if (cmd == 0x11) {
+            mode = (uint8_t)(mode + 3);
+        }
+        if (mode >= 1 && mode <= 7) {
             snprintf(out_own, out_cap, "*15*%02u#%u*%s%s##", (unsigned)btn, (unsigned)mode, where, sfx);
             return true;
         }
@@ -285,15 +316,19 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         return tr_rx_who1_who2_arg(arg, where, "", out_own, out_cap);
     }
     if (des == 0xB1 && loc == 0x00 && cmd == 0x12) {
-        return tr_rx_who1_who2_arg(arg, "0", NULL, out_own, out_cap);
+        return tr_rx_who1_who2_arg(arg, "0", "", out_own, out_cap);
+    }
+    if (des == 0xB1 && loc == 0x00 && cmd == 0x1B && arg == 0x00) {
+        snprintf(out_own, out_cap, "*#1*0*3##");
+        return true;
     }
     if (des == 0xB3 && cmd == 0x12) {
         format_who12_area(loc, where, sizeof(where));
-        return tr_rx_who1_who2_arg(arg, where, NULL, out_own, out_cap);
+        return tr_rx_who1_who2_arg(arg, where, "", out_own, out_cap);
     }
     if (des == 0xB5 && cmd == 0x12) {
         snprintf(where, sizeof(where), "#%u", (unsigned)loc);
-        return tr_rx_who1_who2_arg(arg, where, NULL, out_own, out_cap);
+        return tr_rx_who1_who2_arg(arg, where, "", out_own, out_cap);
     }
     if (loc == 0x00 && cmd == 0x12 && des != 0x9B &&
         des != 0xB1 && des != 0xB3 && des != 0xB5 && des != 0xB8) {
@@ -395,11 +430,11 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         return true;
     }
 
-    /* CEN+ WHO=25: distinguishes 21..26 (0x90..0x95 on 0xB2) & 11..15 (0x93..0x97 on 0xB1) */
+    /* CEN+ WHO=25: 21..28 (0x90..0x97 on 0xB2), IR 11..15 (0x93..0x97 on 0xB1), Dry Contact (0xB4) */
     if (des == 0xB2 && cmd >= 0x90 && cmd <= 0x97) {
         int what = 21 + (int)(cmd - 0x90);
         uint8_t btn = (uint8_t)(arg & 0x1F);
-        unsigned addr = (unsigned)loc + ((arg & 0x20) ? 256u : 0u);
+        unsigned addr = (unsigned)loc | (((unsigned)(arg & 0xE0)) << 3);
         snprintf(out_own, out_cap, "*25*%d#%u*2%u##", what, (unsigned)btn, addr);
         return true;
     }
@@ -408,9 +443,21 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         if (what == 13 || what == 14) {
             snprintf(out_own, out_cap, "*25*%d#%u#%u*1%u##",
                      what, (unsigned)(arg & 0x0F), (unsigned)((arg >> 4) + 1), (unsigned)loc);
+        } else if (what == 12 || what == 15) {
+            snprintf(out_own, out_cap, "*25*%d*1%u##", what, (unsigned)loc);
         } else {
             snprintf(out_own, out_cap, "*25*%d#%u*1%u##", what, (unsigned)arg, (unsigned)loc);
         }
+        return true;
+    }
+    if (des == 0xB4 && cmd == 0x90 && loc == 0x00) {
+        unsigned xx = (arg >= 0x9A) ? (unsigned)(arg - 0x36) : (((unsigned)(arg >> 4) * 10u) + (unsigned)(arg & 0x0F));
+        snprintf(out_own, out_cap, "*#25*3%02u##", xx);
+        return true;
+    }
+    if (des == 0xB4 && (cmd == 0x91 || cmd == 0x92) && (arg == 0x00 || arg == 0x01)) {
+        unsigned xx = (loc >= 0x9A) ? (unsigned)(loc - 0x36) : (((unsigned)(loc >> 4) * 10u) + (unsigned)(loc & 0x0F));
+        snprintf(out_own, out_cap, "*25*%u#%u*3%02u##", 31u + (unsigned)arg, (unsigned)(cmd - 0x91), xx);
         return true;
     }
 
@@ -468,6 +515,16 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         uint8_t tp = (uint8_t)(des >> 4);
         uint8_t des_lo = (uint8_t)(des & 0x0F);
         char s_where[24];
+        if ((tp == 0x09 || tp == 0x0A || tp == 0x0B) && des_lo == 0x02 &&
+            cmd == 0x8F && ((arg >> 4) & 0x0F) != 0x0F) {
+            uint8_t src = (uint8_t)((arg >> 4) & 0x0F);
+            uint8_t st = (uint8_t)(arg & 0x0F);
+            int w = (st == 0x00) ? 0 : ((st == 0x03) ? 3 : ((st == 0x0F) ? 13 : -1));
+            if (w >= 0) {
+                snprintf(out_own, out_cap, "*16*%d*%u##", w, 100u + (unsigned)src);
+                return true;
+            }
+        }
         if ((tp == 0x09 || tp == 0x0A || tp == 0x0B) && (cmd & 0xF0) == 0x80 &&
             (des_lo == 0x03 || des_lo == 0x06 || des_lo == 0x07)) {
             uint8_t r = (uint8_t)(cmd & 0x0F);
@@ -508,7 +565,7 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                     snprintf(out_own, out_cap, "*#16*%s*1*%u##", w16, (unsigned)arg);
                     return true;
                 }
-                if (hi == 0x08) {
+                if ((hi & 0x0E) == 0x08) {
                     int w = (lo == 0x00) ? 0 : (lo == 0x03 ? 3 : (lo == 0x0F ? 13 : -1));
                     if (w >= 0) {
                         snprintf(out_own, out_cap, "*16*%d*%s##", w, w16);
@@ -550,6 +607,10 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 static const int what_hi[8] = {3, 4, 5, 6, 9, 10, 11, 12};
                 uint8_t hi = (uint8_t)((arg >> 4) & 0x0F);
                 uint8_t sub = (uint8_t)(arg & 0x0F);
+                if (hi == 0x0F && (sub >= 0x0C && sub <= 0x0F)) {
+                    snprintf(out_own, out_cap, "*22*18#%u*%s##", (unsigned)(sub - 0x0B), s_where);
+                    return true;
+                }
                 if (hi < 8) {
                     if (sub == 0 && (hi == 2 || hi == 3)) {
                         snprintf(out_own, out_cap, "*22*%d*%s##", what_hi[hi], s_where);
@@ -572,6 +633,58 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 }
                 if (arg >= 0x38 && arg <= 0x3A) {
                     snprintf(out_own, out_cap, "*22*17#%u*%s##", (unsigned)(arg - 0x34), s_where);
+                    return true;
+                }
+            }
+            if (des_lo == 0x07) {
+                int src = who22_rev_source(arg);
+                if (src > 0 && ((arg & 0xF0) == 0x00 || (arg & 0xF0) == 0x10)) {
+                    snprintf(out_own, out_cap, "*22*%d#%d*%s##", (arg & 0x10) ? 19 : 20, src, s_where);
+                    return true;
+                }
+            }
+            if (des_lo == 0x08 || des_lo == 0x09 || des_lo == 0x0A) {
+                int src = who22_rev_source(arg);
+                if (src > 0) {
+                    int w = (des_lo == 0x08) ? 21 : (des_lo == 0x09 ? 22 : 23);
+                    snprintf(out_own, out_cap, "*22*%d#%d#%u*%s##", w, src, (unsigned)(arg >> 4), s_where);
+                    return true;
+                }
+            }
+            if (des_lo == 0x0B) {
+                uint8_t hi = (uint8_t)((arg >> 4) & 0x0F);
+                uint8_t lo = (uint8_t)(arg & 0x0F);
+                int btn = -1, w = 25;
+                if ((hi == 0x00 || hi == 0x08) && lo <= 0x0D) {
+                    btn = 1 + (int)lo;
+                    w = (hi == 0x08) ? 24 : 25;
+                } else if ((hi == 0x01 || hi == 0x09) && lo <= 0x0C) {
+                    btn = 15 + (int)lo;
+                    w = (hi == 0x09) ? 24 : 25;
+                }
+                if (btn > 0) {
+                    snprintf(out_own, out_cap, "*22*%d#%d*%s##", w, btn, s_where);
+                    return true;
+                }
+            }
+            if (des_lo == 0x0F) {
+                uint8_t hi = (uint8_t)((arg >> 4) & 0x0F);
+                uint8_t lo = (uint8_t)(arg & 0x0F);
+                if (hi == 0x00) {
+                    snprintf(out_own, out_cap, "*#22*%s*8#%u##", s_where, (unsigned)lo);
+                    return true;
+                }
+                if (hi == 0x01 && lo <= 0x03) {
+                    snprintf(out_own, out_cap, "*22*%u*%s##", 26u + (unsigned)lo, s_where);
+                    return true;
+                }
+                if (hi == 0x02) {
+                    snprintf(out_own, out_cap, "*22*30#%u*%s##", (unsigned)lo, s_where);
+                    return true;
+                }
+                if (hi == 0x08 || hi == 0x0C) {
+                    snprintf(out_own, out_cap, "*#22*%s*8*%u*%u##",
+                             s_where, (hi == 0x08) ? 1u : 3u, (unsigned)lo);
                     return true;
                 }
             }
@@ -655,7 +768,7 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             return true;
         }
     }
-    if ((des == 0x96 || des == 0xA6 || des == 0xB6 || (des == 0xB7 && (loc & 0x80))) &&
+    if ((des == 0x96 || des == 0xA6 || des == 0xB6 || des == 0xB7) &&
         (cmd & 0xF0) == 0x30) {
         uint8_t sub = (uint8_t)(cmd & 0x0F);
         int state = 0;
@@ -685,7 +798,9 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 }
                 break;
         }
-        if (des == 0xB6) {
+        if (des == 0xB6 && sub == 0) {
+            snprintf(out_own, out_cap, "*#4*#0*20*%d##", state);
+        } else if (des == 0xB6) {
             snprintf(out_own, out_cap, "*#4*0#%u*20*%d##", (unsigned)sub, state);
         } else if ((des == 0x96 || des == 0xB7) && (loc & 0x80)) {
             snprintf(out_own, out_cap, "*#4*%u#%u*20*%d##", (unsigned)(loc & 0x7F), (unsigned)sub, state);
@@ -700,17 +815,18 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     /* Alarm WHO=5: central (0 / 0xC1) or zone (#Z) */
     if (des == 0xB4 && cmd >= 0x40 && cmd <= 0x4F) {
         if (cmd == 0x49) {
-            int what = (arg == 0x00) ? 1 : (arg == 0x01 ? 0 : (int)arg);
             if (loc == 0xC1) {
-                snprintf(out_own, out_cap, "*5*%d*0##", what);
+                int what = ((arg & 0x08) && (arg & 0x80)) ? 4 : 5;
+                snprintf(out_own, out_cap, "*5*%d*##", what);
             } else {
+                int what = (arg == 0x00) ? 1 : (arg == 0x01 ? 0 : (int)arg);
                 snprintf(out_own, out_cap, "*5*%d*#%u##", what, (unsigned)loc);
             }
             return true;
         }
         if (cmd == 0x42 && loc == 0xC1) {
-            if (arg == 0x09 || arg == 0x0E || arg == 0x18 || arg == 0x19) {
-                int w = (arg == 0x09) ? 27 : (arg == 0x0E ? 10 : (arg == 0x18 ? 6 : 26));
+            if (arg == 0x09 || arg == 0x0E || arg == 0x18 || arg == 0x19 || arg == 0x28) {
+                int w = (arg == 0x09) ? 27 : (arg == 0x0E ? 10 : (arg == 0x18 ? 6 : (arg == 0x19 ? 26 : 7)));
                 snprintf(out_own, out_cap, "*5*%d*##", w);
                 return true;
             }
@@ -725,13 +841,10 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             return true;
         }
         if (cmd == 0x44 && loc == 0xC1) {
-            if (arg == 0x10) {
-                snprintf(out_own, out_cap, "*5*3*##");
-                return true;
-            }
-            if (arg == 0x20) {
-                snprintf(out_own, out_cap, "*5*2*0##");
-                return true;
+            if ((arg & 0x0F) == 0) {
+                if (arg & 0x10) { snprintf(out_own, out_cap, "*5*3*##"); return true; }
+                if (arg & 0x20) { snprintf(out_own, out_cap, "*5*2*0##"); return true; }
+                if (arg & 0x80) { snprintf(out_own, out_cap, "*5*0*0##"); return true; }
             }
             unsigned z = (unsigned)((arg >> 4) & 0x0F);
             uint8_t m = (uint8_t)(arg & 0x0F);
@@ -771,9 +884,32 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             }
             return pos > 0;
         }
-        if (cmd == 0x4E && loc == 0xC1 && arg != 0x00) {
-            snprintf(out_own, out_cap, "*5*%d**##", (arg & 0x02) ? 8 : 9);
-            return true;
+        if (cmd == 0x4E && loc == 0xC1) {
+            size_t pos = 0;
+            if (arg & 0x08) {
+                int n = snprintf(out_own + pos, out_cap - pos, "*5*1*0##*5*%d*0##",
+                                 (arg & 0x02) ? 8 : 9);
+                if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                else if (n >= (int)(out_cap - pos)) pos = out_cap;
+            }
+            for (unsigned z = 5; z <= 8 && pos < out_cap; ++z) {
+                int what_z = (arg & (1U << (z - 1))) ? 18 : 11;
+                int n = snprintf(out_own + pos, out_cap - pos, "*5*%d*#%u##", what_z, z);
+                if (n < 0 || (size_t)n >= out_cap - pos) break;
+                pos += (size_t)n;
+            }
+            return pos > 0;
+        }
+        if (cmd == 0x4F && loc == 0xC1) {
+            unsigned z = (unsigned)(arg >> 4);
+            if (arg & 0x01) {
+                snprintf(out_own, out_cap, "*5*12*#%u##", z);
+                return true;
+            }
+            if (arg & 0x04) {
+                snprintf(out_own, out_cap, "*5*13*#%u##", z);
+                return true;
+            }
         }
         if (loc == 0xC1) {
             snprintf(out_own, out_cap, "*#5*0*%u*%u##", (unsigned)cmd, (unsigned)arg);
@@ -797,7 +933,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     uint8_t arg = in->bytes[8];
 
     /* F422 Multi-bus / Gateway encapsulated (0xEC / 0xE4) */
-    if (des1 == 0xE4 && des2 == 0x00 && des3 == 0x00 && loc1 == 0x00) {
+    if ((des1 == 0xE4 || des1 == 0xEC) && des2 == 0x00 && des3 == 0x00 && loc1 == 0x00) {
         scs_frame_t inner;
         scs_build_std(&inner, loc2, loc3, cmd, arg);
         return scs_std_to_own(&inner, out_own, out_cap);
@@ -823,7 +959,8 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 return true;
             }
         }
-        if (loc3 == 0x00 && (cmd == 0x10 || cmd == 0x11)) {
+        if (loc3 == 0x00 && arg == 0x00 && (cmd == 0x10 || cmd == 0x11) &&
+            loc2 != 0x9B && loc2 != 0xB1 && loc2 != 0xB3 && loc2 != 0xB5 && loc2 != 0xB8) {
             char where14[16];
             tr_format_scs_addr(loc2, where14, sizeof(where14));
             snprintf(out_own, out_cap, "*14*%d*%s%s##", (cmd == 0x10) ? 1 : 0, where14, bus_sfx);
@@ -837,6 +974,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
         if (cmd == 0x12 || cmd == 0x15) {
             char where[16];
+            const char *sfx_arg = bus_sfx;
             if (loc2 == 0xB1) {
                 snprintf(where, sizeof(where), "0");
             } else if (loc2 == 0xB3) {
@@ -852,7 +990,36 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 snprintf(out_own, out_cap, "*#1*%s%s##", where, bus_sfx);
                 return true;
             }
-            return tr_rx_who1_who2_arg(arg, where, bus_sfx, out_own, out_cap);
+            bool is_p2p = (loc2 != 0xB1 && loc2 != 0xB3 && loc2 != 0xB5 && loc2 != 0xB8 && loc3 == 0x00);
+            return tr_rx_who1_who2_arg_pfx(arg, where, is_p2p ? "1000#" : "", sfx_arg, out_own, out_cap);
+        }
+        /* Generic fallback: unwrap standard frame and append #4#<bus> before trailing ## */
+        {
+            scs_frame_t inner;
+            char tmp_own[512];
+            scs_build_std(&inner, loc2, loc3, cmd, arg);
+            if (scs_std_to_own(&inner, tmp_own, sizeof(tmp_own))) {
+                size_t tlen = strlen(tmp_own);
+                if (tlen >= 2 && strcmp(tmp_own + tlen - 2, "##") == 0) {
+                    tmp_own[tlen - 2] = '\0';
+                    snprintf(out_own, out_cap, "%s%s##", tmp_own, bus_sfx);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /* VCT riser / public bus extended prefix (C300X / 3488 bt_vct: 0xE3) */
+    if (des1 == 0xE3 && des2 == 0x00 && cmd == 0x60) {
+        char bus_sfx[12];
+        uint8_t bus_id = (des3 != 0) ? des3 : (uint8_t)(loc1 & 0x0F);
+        if (bus_id != 0) {
+            snprintf(bus_sfx, sizeof(bus_sfx), "#4#%02u", (unsigned)bus_id);
+        } else {
+            bus_sfx[0] = '\0';
+        }
+        if (tr_rx_who6_vct(loc2, loc3, arg, bus_sfx, out_own, out_cap)) {
+            return true;
         }
     }
 
@@ -876,7 +1043,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
         if (loc2 == 0xC3) {
             char w_hol[16];
-            if (des1 == 0xD1 && des2 > 0) snprintf(w_hol, sizeof(w_hol), "%u", (unsigned)des2);
+            if (des1 == 0xD1 && des2 > 0) snprintf(w_hol, sizeof(w_hol), "#0#%u", (unsigned)des2);
             else snprintf(w_hol, sizeof(w_hol), "#0");
             snprintf(out_own, out_cap, "*#4*%s*%s30*%02u*%02u*%04u##",
                      w_hol, dim_pfx, (unsigned)loc3, (unsigned)cmd, 2000u + (unsigned)arg);
@@ -884,7 +1051,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
         if (loc2 == 0xC4 || loc2 == 0xC5) {
             char w_hol[16];
-            if (des1 == 0xD1 && des2 > 0) snprintf(w_hol, sizeof(w_hol), "%u", (unsigned)des2);
+            if (des1 == 0xD1 && des2 > 0) snprintf(w_hol, sizeof(w_hol), "#0#%u", (unsigned)des2);
             else snprintf(w_hol, sizeof(w_hol), "#0");
             snprintf(out_own, out_cap, "*#4*%s*%s%d*%02u*%02u##",
                      w_hol, dim_pfx, (loc2 == 0xC4) ? 31 : 32, (unsigned)loc3, (unsigned)cmd);
@@ -907,16 +1074,19 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                      (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
             return true;
         }
-        if (loc1 == 0x34 || loc1 == 0x04) {
+        if (loc1 == 0x34 || loc1 == 0x04 || loc1 == 0x02) {
             if (loc2 == 0x01 || loc2 == 0x02 || loc2 == 0x03) {
-                uint8_t v = (loc1 == 0x04) ? loc3 : cmd;
-                snprintf(out_own, out_cap, "*#4*%u*%d*%u##",
-                         (unsigned)des2, 3 + (int)loc2, (unsigned)v);
+                snprintf(out_own, out_cap, "*#4*%u*%s%d*%u##",
+                         (unsigned)des2, dim_pfx, 3 + (int)loc2, (unsigned)loc3);
                 return true;
             }
             if (loc2 == 0x05) {
-                snprintf(out_own, out_cap, "*#4*%u*7*%u*%u##",
-                         (unsigned)des2, (unsigned)cmd, (unsigned)arg);
+                if (cmd == 0xFF) {
+                    snprintf(out_own, out_cap, "*#4*%u*%s7*%u##", (unsigned)des2, dim_pfx, (unsigned)loc3);
+                } else {
+                    snprintf(out_own, out_cap, "*#4*%u*%s7*%u*%u##",
+                             (unsigned)des2, dim_pfx, (unsigned)loc3, (unsigned)cmd * 5u);
+                }
                 return true;
             }
             if (loc2 == 0x04) {
@@ -954,6 +1124,12 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                     return true;
                 }
             }
+            if (loc2 == 0x0C) {
+                int t = (((int)(cmd & 0x7F)) << 8) | (int)arg;
+                char sign = (cmd & 0x80) ? '1' : '0';
+                snprintf(out_own, out_cap, "*#4*%u*%s2*%c%03d##", (unsigned)des2, dim_pfx, sign, t);
+                return true;
+            }
             if ((loc2 == 0x0E || loc2 == 0x0F) && (loc3 >> 4) <= 1) {
                 int t = (((int)(loc3 & 0x0F)) << 8) | (int)cmd;
                 char sign = ((loc3 >> 4) == 0) ? '0' : '1';
@@ -967,16 +1143,43 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             if (loc2 == 0x12 && (cmd >> 4) <= 1) {
                 int t = (((int)(cmd & 0x0F)) << 8) | (int)arg;
                 char sign = ((cmd >> 4) == 0) ? '0' : '1';
-                snprintf(out_own, out_cap, "*#4*%u*12*%c%03d*3##", (unsigned)des2, sign, t);
+                int mode_w = (loc3 == 0x12) ? 1 : (loc3 == 0x22 ? 2 : (loc3 == 0x02 ? 3 : -1));
+                if (mode_w > 0) {
+                    snprintf(out_own, out_cap, "*#4*%u*12*%c%03d*3##*4*%d*%u##",
+                             (unsigned)des2, sign, t, mode_w, (unsigned)des2);
+                } else {
+                    snprintf(out_own, out_cap, "*#4*%u*12*%c%03d*3##", (unsigned)des2, sign, t);
+                }
                 return true;
             }
             if (loc2 == 0x13) {
-                snprintf(out_own, out_cap, "*#4*%u*19*%u*%u##",
-                         (unsigned)des2, (unsigned)loc3, (unsigned)cmd);
+                static const uint8_t k_act_rev[23] = {
+                    0x01, 0x00, 0x10, 0x11, 0x12, 0x20, 0x21, 0x22,
+                    0x23, 0x2F, 0x30, 0x31, 0x32, 0x3F, 0x24, 0x25,
+                    0x26, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45
+                };
+                int v_cmd = (int)cmd, v_loc3 = (int)loc3;
+                for (int i = 0; i < 23; ++i) {
+                    if (k_act_rev[i] == cmd) { v_cmd = i; break; }
+                }
+                for (int i = 0; i < 23; ++i) {
+                    if (k_act_rev[i] == loc3) { v_loc3 = i; break; }
+                }
+                snprintf(out_own, out_cap, "*#4*%u*19*%d*%d##", (unsigned)des2, v_cmd, v_loc3);
                 return true;
             }
             if (loc2 == 0x21) {
-                snprintf(out_own, out_cap, "*#4*%u*15#%u*%u*%u##",
+                int n = (int)(loc3 & 0x0F);
+                int hi = (int)((loc3 >> 4) & 0x0F);
+                int sign = (cmd & 0x80) ? 1 : 0;
+                int temp = (((int)(cmd & 0x7F)) << 8) | (int)arg;
+                snprintf(out_own, out_cap, "*#4*%u*15#%d*%d*%d*%d*%d*%d*%d##",
+                         (unsigned)des2, n, sign, temp,
+                         (hi >> 3) & 1, (hi >> 2) & 1, (hi >> 1) & 1, hi & 1);
+                return true;
+            }
+            if (loc2 == 0x90) {
+                snprintf(out_own, out_cap, "*#4*%u*16*%u*%u*%u##",
                          (unsigned)des2, (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
                 return true;
             }
@@ -996,7 +1199,15 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             snprintf(w_str, sizeof(w_str), "#%u", (unsigned)loc3);
             if (cmd == 0x12 || cmd == 0x22 || cmd == 0x02) {
                 int mode = (cmd == 0x12) ? 1 : (cmd == 0x22 ? 2 : 3);
-                snprintf(out_own, out_cap, "*#4*%s*#14*%04u*%d##", w_str, (unsigned)arg * 5u, mode);
+                int w110 = (cmd == 0x12) ? 110 : (cmd == 0x22 ? 210 : 310);
+                if (arg == 0x00) {
+                    snprintf(out_own, out_cap, "*4*%d*%s##", w110, w_str);
+                } else if (loc1 == 0x34) {
+                    snprintf(out_own, out_cap, "*4*%d*%s##*#4*%s*14*%04u*%d##",
+                             w110, w_str, w_str, (unsigned)arg * 5u, mode);
+                } else {
+                    snprintf(out_own, out_cap, "*#4*%s*#14*%04u*%d##", w_str, (unsigned)arg * 5u, mode);
+                }
                 return true;
             }
             int what = -1;
@@ -1010,6 +1221,12 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 case 0x16: what = 103; break;
                 case 0x26: what = 203; break;
                 case 0x06: what = 303; break;
+                case 0x19: what = 104; break;
+                case 0x29: what = 204; break;
+                case 0x09: what = 304; break;
+                case 0x11: if (loc1 == 0x02) what = 107; break;
+                case 0x13: if (loc1 == 0x02) what = 207; break;
+                case 0x21: if (loc1 == 0x02) what = 502; break;
                 default:   break;
             }
             if (what >= 0) {
@@ -1061,7 +1278,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             } else if (mode_base > 0 && sub == 0x05) {
                 if (cmd == 0) {
                     if (arg == 0 && mode_base == 3000) snprintf(what_str, sizeof(what_str), "3000");
-                    else snprintf(what_str, sizeof(what_str), "3000#%d", mode_base + 100 + (int)arg);
+                    else snprintf(what_str, sizeof(what_str), "3000#%d", mode_base + 100 + (int)arg + 1);
                 } else {
                     snprintf(what_str, sizeof(what_str), "%d#%d", (mode_base * 10) + 3000 + (int)cmd,
                              mode_base + 100 + (int)arg + 1);
@@ -1071,9 +1288,58 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                          (unsigned)cmd * 5u, (unsigned)arg);
             }
             if (what_str[0] != '\0') {
-                snprintf(out_own, out_cap, "*4*%s*%s##", what_str, w_str);
-                return true;
+                size_t pos = 0;
+                int n = snprintf(out_own + pos, out_cap - pos, "*4*%s*%s##", what_str, w_str);
+                if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                else if (n >= (int)(out_cap - pos)) pos = out_cap;
+                if (loc2 == 0xC0 && loc1 == 0x34 && pos < out_cap) {
+                    static const uint8_t k_c0_bits[5] = {0x02, 0x04, 0x08, 0x10, 0x20};
+                    static const int k_c0_what[5] = {30, 31, 22, 23, 24};
+                    n = snprintf(out_own + pos, out_cap - pos, "*4*%d*%s##",
+                                 (arg & 0x01) ? 21 : 20, w_str);
+                    if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+                    else if (n >= (int)(out_cap - pos)) pos = out_cap;
+                    for (int bi = 0; bi < 5 && pos < out_cap; ++bi) {
+                        if (arg & k_c0_bits[bi]) {
+                            n = snprintf(out_own + pos, out_cap - pos, "*4*%d*%s##",
+                                         k_c0_what[bi], w_str);
+                            if (n < 0 || (size_t)n >= out_cap - pos) break;
+                            pos += (size_t)n;
+                        }
+                    }
+                }
+                return pos > 0;
             }
+        }
+    }
+
+    /* Extended Alarm RX (WHO=5, SYS=0x04): D1 C1 04 03/04 ... */
+    if (des1 == 0xD1 && des2 == 0xC1 && des3 == 0x04) {
+        if (loc1 == 0x03 && loc2 == 0xBB) {
+            snprintf(out_own, out_cap, "*#5*0##");
+            return true;
+        }
+        if (loc1 == 0x04 && loc2 == 0xB0) {
+            size_t pos = 0;
+            int n = snprintf(out_own + pos, out_cap - pos, "*#5*0##*5*%d*##*5*%d*##*5*%d*##*5*%d*##",
+                             (arg & 0x08) ? 1 : 0, (arg & 0x20) ? 4 : 5,
+                             (arg & 0x10) ? 6 : 7, (arg & 0x02) ? 8 : 9);
+            if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+            else if (n >= (int)(out_cap - pos)) pos = out_cap;
+            for (unsigned z = 1; z <= 8 && pos < out_cap; ++z) {
+                int w = (cmd & (1U << (z - 1))) ? 18 : 11;
+                n = snprintf(out_own + pos, out_cap - pos, "*5*%d*#%u##", w, z);
+                if (n < 0 || (size_t)n >= out_cap - pos) break;
+                pos += (size_t)n;
+            }
+            return pos > 0;
+        }
+        if (loc1 == 0x04 && loc2 == 0xD0) {
+            uint8_t low = (uint8_t)(arg & 0x0F);
+            if (low == 1) { snprintf(out_own, out_cap, "*5*15*#%u##", (unsigned)(cmd >> 4)); return true; }
+            if (low == 2 || low == 5) { snprintf(out_own, out_cap, "*5*16*#%u##", (unsigned)(cmd >> 4)); return true; }
+            if (low == 3) { snprintf(out_own, out_cap, "*5*17*#%u##", (unsigned)(cmd >> 4)); return true; }
+            if (low == 6) { snprintf(out_own, out_cap, "*5*12*#%u##", (unsigned)(cmd & 0x0F)); return true; }
         }
     }
 
@@ -1133,7 +1399,16 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 bits[b] = ((val16 >> (12 - b)) & 1u) ? '1' : '0';
             }
             bits[13] = '\0';
-            snprintf(out_own, out_cap, "*#18*%s*250*%s##", where, bits);
+            size_t pos = 0;
+            int n = snprintf(out_own + pos, out_cap - pos, "*#18*%s*250*%s##", where, bits);
+            if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+            else if (n >= (int)(out_cap - pos)) pos = out_cap;
+            for (int b = 0; b < 13 && pos < out_cap; ++b) {
+                n = snprintf(out_own + pos, out_cap - pos, "*#18*%s*%d*%c##",
+                             where, 251 + b, bits[12 - b]);
+                if (n < 0 || (size_t)n >= out_cap - pos) break;
+                pos += (size_t)n;
+            }
             return true;
         }
         if (loc2 == 0x10 && loc3 == 0x22) {
@@ -1142,7 +1417,16 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 bits[b] = ((val16 >> (8 - b)) & 1u) ? '1' : '0';
             }
             bits[9] = '\0';
-            snprintf(out_own, out_cap, "*#18*%s*270*%s##", where, bits);
+            size_t pos = 0;
+            int n = snprintf(out_own + pos, out_cap - pos, "*#18*%s*270*%s##", where, bits);
+            if (n > 0 && (size_t)n < out_cap - pos) pos += (size_t)n;
+            else if (n >= (int)(out_cap - pos)) pos = out_cap;
+            for (int b = 0; b < 9 && pos < out_cap; ++b) {
+                n = snprintf(out_own + pos, out_cap - pos, "*#18*%s*%d*%c##",
+                             where, 271 + b, bits[8 - b]);
+                if (n < 0 || (size_t)n >= out_cap - pos) break;
+                pos += (size_t)n;
+            }
             return true;
         }
         if (loc2 == 0x10 && loc3 == 0x07) {
@@ -1157,7 +1441,8 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             static const int td_map[] = {22, 23, 21, 24, 25, 26, 27, 28, 29, 210, 211, 212, 213, 214};
             int dim = (loc3 == 0x20) ? 215 : td_map[loc3 - 0x11];
             if (loc3 == 0x1B) {
-                snprintf(out_own, out_cap, "*#18*%s*211*%u*%u##", where, (unsigned)cmd, (unsigned)arg);
+                snprintf(out_own, out_cap, "*#18*%s*211*%u*%u##", where,
+                         (unsigned)(arg >> 4), (unsigned)(arg & 0x0F));
             } else {
                 snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)val16);
             }
@@ -1175,6 +1460,10 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         if (loc2 == 0x00 && (loc3 == 0x01 || loc3 == 0x02)) {
             int dim = (loc3 == 0x01) ? 11 : 13;
             snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)val16);
+            return true;
+        }
+        if (loc2 == 0x50 && (loc3 == 0x04 || loc3 == 0x05)) {
+            snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, (loc3 == 0x04) ? 515 : 516, (unsigned)val16);
             return true;
         }
         if (loc2 == 0x50 && (loc3 == 0x06 || loc3 == 0x07)) {
@@ -1227,8 +1516,12 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 snprintf(out_own, out_cap, "*#18*%s*71*%u*%u*%u*%u*%u*%u##", where,
                          (cmd >> 7) & 1, (cmd >> 6) & 1, (cmd >> 5) & 1,
                          (cmd >> 4) & 1, (cmd >> 3) & 1, (cmd >> 2) & 1);
+            } else if (loc3 == 0x02) {
+                snprintf(out_own, out_cap, "*#18*%s*74*%u##", where, (unsigned)arg);
+            } else if (loc3 == 0x04 && (cmd == 1 || cmd == 2)) {
+                snprintf(out_own, out_cap, "*#18*%s*72#%u*%u##", where, (unsigned)cmd, (unsigned)arg);
             } else {
-                int dim = (loc3 == 0x01) ? 72 : (loc3 == 0x02 ? 74 : (loc3 == 0x04 ? 75 : 73));
+                int dim = (loc3 == 0x01) ? 72 : (loc3 == 0x04 ? 75 : 73);
                 snprintf(out_own, out_cap, "*#18*%s*%d*%u##", where, dim, (unsigned)cmd);
             }
             return true;
@@ -1296,7 +1589,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
         if (loc2 == 0x0D) {
             if (loc1 == 0x43) {
-                snprintf(out_own, out_cap, "*#1*%s*1##", where);
+                snprintf(out_own, out_cap, "*#1*%s*%d##", where, (loc3 == 0x0D) ? 1 : 4);
                 return true;
             }
             if (loc1 == 0x34 || loc1 == 0x42 || loc1 == 0x44) {
@@ -1307,16 +1600,22 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 } else if (loc1 == 0x42 && (loc3 == 0x03 || loc3 == 0x04)) {
                     snprintf(out_own, out_cap, "*1*%d#%u#%u*%s##",
                              (loc3 == 0x03) ? 30 : 31, (unsigned)cmd, (unsigned)arg, where);
-                } else {
+                } else if (loc1 == 0x42 && loc3 != 0x0D) {
                     unsigned lvl = (cmd <= 100u) ? ((unsigned)cmd + 100u) : (unsigned)cmd;
-                    snprintf(out_own, out_cap, "*#1*%s*1*%u*%u##", where, lvl, (unsigned)arg);
+                    snprintf(out_own, out_cap, "*#1*%s*#13*%u*%u*%u*%u##",
+                             where, (unsigned)(loc3 & 0x0F), lvl, (unsigned)arg, (unsigned)(loc3 >> 4));
+                } else {
+                    const char *pfx = (loc1 == 0x42) ? "#" : "";
+                    int dim = (loc3 == 0x00) ? 4 : 1;
+                    unsigned lvl = (cmd <= 100u) ? ((unsigned)cmd + 100u) : (unsigned)cmd;
+                    snprintf(out_own, out_cap, "*#1*%s*%s%d*%u*%u##", where, pfx, dim, lvl, (unsigned)arg);
                 }
                 return true;
             }
         }
         if (loc2 == 0x06 && (loc1 == 0x42 || loc1 == 0x44)) {
-            snprintf(out_own, out_cap, "*#1*%s*2*%u*%u*%u##",
-                     where, (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
+            snprintf(out_own, out_cap, "*#1*%s*%s2*%u*%u*%u##",
+                     where, (loc1 == 0x42) ? "#" : "", (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
             return true;
         }
         if (loc2 == 0x07 && (loc1 == 0x42 || loc1 == 0x44)) {
@@ -1336,7 +1635,8 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             int hue = (cmd >= 0x80) ? ((int)loc3 + 256) : (int)loc3;
             int sat = (cmd >= 0x80) ? ((int)cmd - 0x80) : (int)cmd;
             int val = (int)arg;
-            snprintf(out_own, out_cap, "*#1*%s*12*%d*%d*%d##", where, hue, sat, val);
+            snprintf(out_own, out_cap, "*#1*%s*%s12*%d*%d*%d##",
+                     where, (loc1 == 0x42) ? "#" : "", hue, sat, val);
             return true;
         }
         if ((loc2 == 0x10 || loc2 == 0x15 || loc2 == 0x16 || loc2 == 0x17) &&
@@ -1415,14 +1715,12 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
     }
 
-    /* WHO=8 Video Door Entry Call RX (MH202 bt_vct: D2 <plant> 0F 34 <01|02> <calling> <kind> <pe>) */
-    if (des1 == 0xD2 && des2 >= 0x01 && des3 == 0x0F && loc1 == 0x34 && (loc2 == 0x01 || loc2 == 0x02)) {
+    /* WHO=8 Video Door Entry Call RX (MH202 / C300X / 3488 bt_vct: D2 <plant> 0F 34 <01|02|80> <calling> <kind> <pe>) */
+    if (des1 == 0xD2 && des2 >= 0x01 && des3 == 0x0F && loc1 == 0x34 &&
+        (loc2 == 0x01 || loc2 == 0x02 || loc2 == 0x80)) {
         if (loc2 == 0x02) {
             snprintf(out_own, out_cap, "*8*1#%u#%u#2%u#2*1%u##",
                      (unsigned)loc3, (unsigned)cmd, (unsigned)arg, (unsigned)des2);
-        } else if (des2 == 0x01) {
-            snprintf(out_own, out_cap, "*8*1#%u#%u#2%u*10##",
-                     (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
         } else {
             snprintf(out_own, out_cap, "*8*1#%u#%u#2%u*1%u##",
                      (unsigned)loc3, (unsigned)cmd, (unsigned)arg, (unsigned)des2);
@@ -1432,6 +1730,9 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
 
     /* WHO=13 Date & Time broadcast (D2 00 09 06|07 <b0> <b1> <b2> <b3>) */
     if (des1 == 0xD2 && des2 == 0x00 && des3 == 0x09 && (loc1 == 0x06 || loc1 == 0x07)) {
+        if (loc2 == 0xFF && loc3 == 0xFF && cmd == 0xFF && arg == 0xFF) {
+            return false; /* Bus time/date query, not a broadcast value */
+        }
         if (loc1 == 0x06) {
             unsigned hh = ((unsigned)(loc2 >> 4) * 10u) + (unsigned)(loc2 & 0x0F);
             unsigned mm = ((unsigned)(loc3 >> 4) * 10u) + (unsigned)(loc3 & 0x0F);
@@ -1455,7 +1756,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     }
 
     /* OPN_OpenScsDiagIdTr RX & TX (D0 <addr> <SYS> 04 | F2..FE <b0..b3>) */
-    if (des1 == 0xD0 && (des3 >> 4) <= 9 && ((loc1 & 0xF0) == 0xF0 || loc1 == 0x04)) {
+    if (des1 == 0xD0 && ((loc1 & 0xF0) == 0xF0 || loc1 == 0x04)) {
         int who10xx = 1000;
         switch (des3 & 0x0F) {
             case 0x01: who10xx = 1001; break;
@@ -1524,9 +1825,9 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     }
 
     /* OPN_OpenScsPptTr RX (D2S9102..D2S9802): D2 <addr> <SYS> 91..98(not 97) 02 <sce> <arg> <val> */
-    if (des1 == 0xD2 && des3 <= 0x0F && loc1 >= 0x91 && loc1 <= 0x98 && loc1 != 0x97 && loc2 == 0x02) {
+    if (des1 == 0xD2 && loc1 >= 0x91 && loc1 <= 0x98 && loc1 != 0x97 && loc2 == 0x02) {
         int who10xx = 1000;
-        switch (des3) {
+        switch (des3 & 0x0F) {
             case 0x01: who10xx = 1001; break;
             case 0x02: who10xx = 1018; break;
             case 0x03: who10xx = 1004; break;
@@ -1544,14 +1845,15 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         return true;
     }
 
-    /* Extended diagnostic/config response: D1|D2|D5|D8|DC <WHERE> <SYS> 32|33|34|42|4C <subcmd> <b1> <b2> <b3> */
+    /* Extended diagnostic/config response: D1|D2|D5|D8|DC <WHERE> <SYS> ... */
     if ((des1 == 0xD1 || des1 == 0xD2 || des1 == 0xD5 || des1 == 0xD8 || des1 == 0xDC) &&
-        (des3 >> 4) <= 9 &&
-        (loc1 == 0x0F || loc1 == 0x32 || loc1 == 0x33 || loc1 == 0x34 || loc1 == 0x3F ||
-         loc1 == 0x42 || loc1 == 0x4C || loc1 == 0x4F) &&
-        ((loc2 >= 0x80 && loc2 <= 0x8F) || loc2 == 0x01 || loc2 == 0x02 ||
-         loc2 == 0x03 || loc2 == 0x04 || loc2 == 0x05 || loc2 == 0xB0 ||
-         loc2 == 0xFE || loc2 == 0xFF)) {
+        (des3 & 0x0F) != 0x00 &&
+        (loc1 == 0x02 || loc1 == 0x03 || loc1 == 0x04 || loc1 == 0x0F ||
+         loc1 == 0x32 || loc1 == 0x33 || loc1 == 0x34 || loc1 == 0x3F ||
+         loc1 == 0x42 || loc1 == 0x43 || loc1 == 0x44 || loc1 == 0x4C || loc1 == 0x4F) &&
+        ((loc2 >= 0x80 && loc2 <= 0x8F) || loc2 == 0xB0 || loc2 == 0xFE || loc2 == 0xFF ||
+         ((loc2 >= 0x01 && loc2 <= 0x05) &&
+          !((des3 & 0x0F) == 0x08 && (des3 & 0xF0) >= 0x80)))) {
         int who10xx = 1000;
         switch (des3 & 0x0F) {
             case 0x01: who10xx = 1001; break;
@@ -1585,7 +1887,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 snprintf(where + wl, sizeof(where) - wl, "#4#%02u", (unsigned)(des3 >> 4));
             }
         }
-        if (loc1 == 0x33) {
+        if (loc1 == 0x33 || loc1 == 0x03 || loc1 == 0x43) {
             int req_dim = -1;
             switch (loc2) {
                 case 0x80: req_dim = 1; break;
@@ -1725,9 +2027,9 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             }
             case 0x8D: {
                 if ((arg & 0x80) != 0) {
-                    if (loc3 == 0xFF && (cmd == 0xFF || cmd == 0xFE)) {
-                        snprintf(out_own, out_cap, "*#%d*%s*34*%u*1##",
-                                 who10xx, where, (unsigned)(arg & 0x7F));
+                    if (loc3 == 0xFE && (cmd == 0xFF || cmd == 0xFE)) {
+                        snprintf(out_own, out_cap, "*#%d*%s*34*%u*%u##",
+                                 who10xx, where, (unsigned)(arg & 0x7F), (unsigned)(cmd & 1u));
                         return true;
                     }
                     char tgt_w[12];
@@ -1840,11 +2142,19 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     }
 
     /* Sound Diffusion WHO=22 Extended: RDS (31/32), Preset (55..59), Tones/Balance/3D/Loudness (0x34 07/08/0C) */
-    if ((des1 == 0xD2 || des1 == 0xD5) && (des3 & 0xF0) == 0x80) {
+    if ((des1 == 0xD1 || des1 == 0xD2 || des1 == 0xD5) && (des3 & 0xF0) == 0x80) {
         uint8_t r = (uint8_t)(des3 & 0x0F);
-        uint8_t tp = (des1 == 0xD2) ? 0x0B : ((r == 0x01) ? 0x0A : 0x09);
+        uint8_t tp = (des1 == 0xD2) ? 0x0B : ((des1 == 0xD1) ? 0x09 : ((r == 0x01) ? 0x0A : 0x09));
         char s_where[24];
         if (format_who22_where(tp, des2, r, s_where, sizeof(s_where))) {
+            if (loc1 == 0x33 && loc2 == 0x03 && loc3 == 0x00 && cmd == 0x00) {
+                snprintf(out_own, out_cap, "*#22*%s*13##", s_where);
+                return true;
+            }
+            if (loc1 == 0x38 && loc2 == 0x01 && loc3 == 0x00) {
+                snprintf(out_own, out_cap, "*#22*%s*14*%u*%u##", s_where, (unsigned)cmd, (unsigned)arg);
+                return true;
+            }
             if (loc1 == 0x35 && loc2 == 0x01 && (loc3 == 0x41 || loc3 == 0x42)) {
                 snprintf(out_own, out_cap, "*22*%d*%s##", (loc3 == 0x41) ? 31 : 32, s_where);
                 return true;
@@ -1853,24 +2163,20 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
                 int raw = ((int)cmd << 8) | arg;
                 if (raw >= 0x1B30) {
                     int freq = 87000 + ((raw - 0x1B30) * 50) / 4;
-                    if (loc3 == 0x0F) {
-                        snprintf(out_own, out_cap, "*#22*%s*5*1*%d##", s_where, freq);
+                    int mod = ((loc3 >> 4) & 0x03) + 1;
+                    uint8_t st = (uint8_t)(loc3 & 0x0F);
+                    if (st == 0x0F) {
+                        snprintf(out_own, out_cap, "*#22*%s*5*%d*%d##", s_where, mod, freq);
                         return true;
                     }
-                    if (loc3 <= 0x0E) {
-                        snprintf(out_own, out_cap, "*#22*%s*11*1*%d*%u##",
-                                 s_where, freq, (unsigned)(loc3 + 1));
-                        return true;
-                    }
+                    snprintf(out_own, out_cap, "*#22*%s*11*%d*%d*%u##",
+                             s_where, mod, freq, (unsigned)(st + 1));
+                    return true;
                 }
             }
             if ((loc1 == 0x32 || loc1 == 0x34) && (loc2 == 0x09 || loc2 == 0x0A || loc2 == 0x0B)) {
                 int eq = (int)(loc2 - 0x08);
-                if (loc2 == 0x08 && (loc1 == 0x04 || loc1 == 0x34)) {
-                snprintf(out_own, out_cap, "*#4*%u*60*%u##", (unsigned)des2, (unsigned)arg);
-                return true;
-            }
-            if (loc2 == 0x0B) {
+                if (loc2 == 0x0B) {
                     snprintf(out_own, out_cap, "*#22*%s*21#3*%u*%u##",
                              s_where, (unsigned)loc3, (unsigned)cmd);
                 } else {
@@ -1943,7 +2249,29 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         }
     }
 
-    /* Sound Diffusion WHO=16 Extended (MH202 bt_difson: D1 <S> F8 ...) */
+    /* Sound Diffusion WHO=16 Extended (MH202 bt_difson: D1 <S> F8 ... & DC 00 F8 34 ...) */
+    if (des1 == 0xDC && des2 == 0x00 && des3 == 0xF8 && loc1 == 0x34) {
+        char chans[32];
+        size_t pos = 0;
+        const uint8_t bytes[4] = {loc2, loc3, cmd, arg};
+        for (int bi = 0; bi < 4; ++bi) {
+            for (int shift = 4; shift >= 0; shift -= 4) {
+                uint8_t nib = (uint8_t)((bytes[bi] >> shift) & 0x0F);
+                int ch = (nib == 1) ? 1 : ((nib == 2) ? 2 : ((nib == 4) ? 3 : ((nib == 8) ? 4 : 0)));
+                if (ch == 0) {
+                    pos = 0;
+                    bi = 4;
+                    break;
+                }
+                int w = snprintf(chans + pos, sizeof(chans) - pos, "*%d", ch);
+                if (w > 0 && (size_t)w < sizeof(chans) - pos) pos += (size_t)w;
+            }
+        }
+        if (pos > 0) {
+            snprintf(out_own, out_cap, "*#16*1000*11%s##", chans);
+            return true;
+        }
+    }
     if (des1 == 0xD1 && des3 == 0xF8) {
         if (loc1 == 0x35 && loc2 == 0x01 && (loc3 == 0x41 || loc3 == 0x42)) {
             snprintf(out_own, out_cap, "*16*%d*11%u##", (loc3 == 0x41) ? 101 : 102, (unsigned)des2);
@@ -1952,13 +2280,14 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         if (loc1 == 0x34 && loc2 == 0x02) {
             int raw = ((int)cmd << 8) | arg;
             if (raw >= 0x1B30) {
-                int freq = 87000 + ((raw - 0x1B30) * 50) / 4;
+                int freq = 87000 + ((raw - 0x1B30) / 4) * 50;
                 if (loc3 == 0x0F) {
-                    snprintf(out_own, out_cap, "*#16*11%u*6*%d##", (unsigned)des2, freq);
+                    snprintf(out_own, out_cap, "*#16*10%u*6*0*%d##", (unsigned)des2, freq);
                     return true;
                 }
                 if (loc3 <= 0x04) {
-                    snprintf(out_own, out_cap, "*#16*11%u*9*%d*%u##", (unsigned)des2, freq, (unsigned)(loc3 + 1));
+                    snprintf(out_own, out_cap, "*#16*10%u*6*0*%d##*#16*10%u*7*0*%u##",
+                             (unsigned)des2, freq, (unsigned)des2, (unsigned)(loc3 + 1));
                     return true;
                 }
             }

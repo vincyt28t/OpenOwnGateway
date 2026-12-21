@@ -16,29 +16,46 @@ static bool parse_u32_decimal(const char *s, uint32_t *out_val) {
     return true;
 }
 
-static bool parse_10xx_where(const own_frame_t *in, uint8_t *addr_out, int *zone_out, bool *is_central) {
+static bool parse_10xx_where(const own_frame_t *in, uint8_t *addr_out, int *zone_out,
+                             bool *is_central, uint8_t *bus_out, bool *has_bus) {
     *addr_out = 0;
     *zone_out = 0;
     *is_central = false;
-    if (strcmp(in->where, "#0") == 0) {
+    *bus_out = 0;
+    *has_bus = false;
+
+    char base[64];
+    const char *bus_tag = strstr(in->where, "#4#");
+    if (bus_tag) {
+        size_t blen = (size_t)(bus_tag - in->where);
+        int bv = 0;
+        if (blen == 0 || blen >= sizeof(base) || !tr_parse_int_range(bus_tag + 3, 0, 15, &bv)) {
+            return false;
+        }
+        memcpy(base, in->where, blen);
+        base[blen] = '\0';
+        *bus_out = (uint8_t)bv;
+        *has_bus = (bv > 0);
+    } else {
+        if (strlen(in->where) >= sizeof(base)) return false;
+        memcpy(base, in->where, strlen(in->where) + 1);
+    }
+
+    if (strcmp(base, "#0") == 0) {
         *is_central = true;
         return true;
     }
-    if ((strcmp(in->where, "0") == 0 || in->where[0] == '\0') && in->who == 1013) {
+    if ((strcmp(base, "0") == 0 || base[0] == '\0') && in->who == 1013) {
         *addr_out = 0;
         return true;
     }
-    if (strncmp(in->where, "0#4#", 4) == 0 && in->where[4] != '\0') {
-        int bus = 0;
-        if (tr_parse_int_range(in->where + 4, 0, 15, &bus)) {
-            *addr_out = 0;
-            return true;
-        }
-        return false;
+    if (strcmp(base, "0") == 0 && bus_tag) {
+        *addr_out = 0;
+        return true;
     }
-    if (in->where[0] == '#') {
+    if (base[0] == '#') {
         int z = 0;
-        if (tr_parse_int_range(in->where + 1, 1, 255, &z)) {
+        if (tr_parse_int_range(base + 1, 1, 255, &z)) {
             *addr_out = (uint8_t)z;
             *zone_out = z;
             return true;
@@ -46,18 +63,20 @@ static bool parse_10xx_where(const own_frame_t *in, uint8_t *addr_out, int *zone
         return false;
     }
     if (in->who == 1004) {
-        const char *hash = strchr(in->where, '#');
-        if (hash && hash != in->where && strncmp(in->where, "0#4#", 4) != 0) {
+        const char *hash = strchr(base, '#');
+        if (hash && hash != base) {
             int zv = 0, bv = 0;
-            if (tr_parse_two_ints(in->where, '#', 0, 99, 0, 15, &zv, &bv)) {
+            if (tr_parse_two_ints(base, '#', 0, 99, 0, 15, &zv, &bv)) {
                 *addr_out = (uint8_t)(0x80 | zv);
                 *zone_out = zv;
+                *bus_out = (uint8_t)bv;
+                *has_bus = (bv > 0);
                 return true;
             }
             return false;
         }
         int zv = 0;
-        if (tr_parse_int_range(in->where, 0, 99, &zv)) {
+        if (tr_parse_int_range(base, 0, 99, &zv)) {
             *addr_out = (uint8_t)zv;
             *zone_out = zv;
             return true;
@@ -65,16 +84,16 @@ static bool parse_10xx_where(const own_frame_t *in, uint8_t *addr_out, int *zone
     }
     uint8_t addr = 0;
     bool is_grp = false, is_area = false, is_gen = false;
-    if (tr_parse_scs_addr(in->where, &addr, &is_grp, &is_area, &is_gen)) {
+    if (tr_parse_scs_addr(base, &addr, &is_grp, &is_area, &is_gen)) {
         *addr_out = addr;
         int zv = 0;
-        if (tr_parse_int_range(in->where, 1, 99, &zv)) {
+        if (tr_parse_int_range(base, 1, 99, &zv)) {
             *zone_out = zv;
         }
         return true;
     }
     int where_val = 0;
-    if (tr_parse_int_range(in->where, 0, 255, &where_val)) {
+    if (tr_parse_int_range(base, 0, 255, &where_val)) {
         *addr_out = (uint8_t)where_val;
         *zone_out = where_val;
         return true;
@@ -103,24 +122,21 @@ bool translate_who_10xx(const own_frame_t *in, own_to_scs_result_t *out) {
         if (in->dim == 30) return who1013_local_reply(out, "*#1013**30*0*0*0##");
         if (in->dim == 31) return who1013_local_reply(out, "*#1013**31*0*0*1##");
         if (in->dim == 0)  return who1013_local_reply(out, "*#1013**1*134*15*5*0##*#1013**2*2*0*11##");
+        if (in->where[0] == '\0') return false;
         out->handled_locally = false;
     }
 
-    uint8_t addr = 0;
+    uint8_t addr = 0, bus_id = 0;
     int zone = 0;
-    bool is_central = false;
-    if (!parse_10xx_where(in, &addr, &zone, &is_central)) {
+    bool is_central = false, has_bus = false;
+    if (!parse_10xx_where(in, &addr, &zone, &is_central, &bus_id, &has_bus)) {
         return false;
     }
 
     int sys = own_who_to_scs_sys(in->who);
     uint8_t scs_sys = (sys > 0) ? (uint8_t)sys : 0x0F;
-    if (in->who == 1004 && in->where[0] != '#' && strchr(in->where, '#') != NULL &&
-        strncmp(in->where, "0#4#", 4) != 0) {
-        int zv = 0, bv = 0;
-        if (tr_parse_two_ints(in->where, '#', 0, 99, 0, 15, &zv, &bv)) {
-            scs_sys = (uint8_t)((bv << 4) | 0x03);
-        }
+    if (has_bus) {
+        scs_sys = (uint8_t)((bus_id << 4) | (scs_sys & 0x0F));
     }
     bool is_bcast = (strcmp(in->where, "0") == 0 || (in->who == 1013 && in->where[0] == '\0'));
     uint8_t des1 = (is_bcast || in->who == 1013) ? 0xD2 : 0xD1;
@@ -266,18 +282,6 @@ bool translate_who_10xx(const own_frame_t *in, own_to_scs_result_t *out) {
                           loc3, 0x00, (uint8_t)in->dim_sub);
             return true;
         }
-        /* OPN_OpenScsPptTr writes: #40#1<SCE>*<VAL> */
-        if (in->dim == 40 && in->has_dim_sub && !in->has_dim_sub2 &&
-            in->dim_sub >= 101 && in->dim_sub <= 355 && in->val_count == 1) {
-            int sce = in->dim_sub - 100;
-            int val_p = 0;
-            if (!tr_parse_int_range(in->values[0], 0, 255, &val_p)) return false;
-            uint8_t des3 = (in->who == 1027) ? 0x19 : 0x09;
-            uint8_t loc2 = (uint8_t)((scs_sys << 4) | 0x01);
-            scs_build_ext(&out->frames[out->frame_count++], 0xD2, addr, des3, p_l1, loc2,
-                          (uint8_t)sce, 0x00, (uint8_t)val_p);
-            return true;
-        }
         return false;
     }
 
@@ -334,10 +338,10 @@ bool translate_who_10xx(const own_frame_t *in, own_to_scs_result_t *out) {
             return true;
         }
         if (in->dim == 90 && in->val_count == 2) {
-            /* F461 libdiag W90P0 o2s_setChannelIdentification: 8C <cmd 0..127> 0D <ch 0..255> */
+            /* F461 libdiag W90P0 o2s_setChannelIdentification: ch 0..127, cmd 0..4 */
             int ch = 0, cmd_v = 0;
-            if (!tr_parse_int_range(in->values[0], 0, 255, &ch) ||
-                !tr_parse_int_range(in->values[1], 0, 127, &cmd_v)) return false;
+            if (!tr_parse_int_range(in->values[0], 0, 127, &ch) ||
+                !tr_parse_int_range(in->values[1], 0, 4, &cmd_v)) return false;
             scs_build_ext(&out->frames[out->frame_count++], des1, addr, scs_sys, w_l1, 0x8C,
                           (uint8_t)cmd_v, 0x0D, (uint8_t)ch);
             return true;

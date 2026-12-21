@@ -47,6 +47,9 @@ void gateway_config_init_defaults(gateway_config_t *cfg) {
     cfg->unknown_log = false;
     cfg->ref_gateway_enabled = false;
     cfg->ref_gateway_port = 20000;
+    cfg->deep_log_enabled = false;
+    cfg->deep_log_include_btgw = false;
+    cfg->deep_log_include_ht = false;
     cfg->web_gui.enabled = true;
     cfg->web_gui.port = 8088;
     cfg->ht.enabled = false;
@@ -238,6 +241,13 @@ bool gateway_config_load_yaml(gateway_config_t *cfg, const char *path, char *err
             else if (strcmp(k, "ref_gateway_host") == 0) safe_copy(cfg->ref_gateway_host, sizeof(cfg->ref_gateway_host), v);
             else if (strcmp(k, "ref_gateway_port") == 0) cfg->ref_gateway_port = (uint16_t)strtol(v, NULL, 10);
             else if (strcmp(k, "ref_gateway_password") == 0) safe_copy(cfg->ref_gateway_password, sizeof(cfg->ref_gateway_password), v);
+            else if (strcmp(k, "deep_log_enabled") == 0) parse_bool_val(v, &cfg->deep_log_enabled);
+            else if (strcmp(k, "deep_log_path") == 0) safe_copy(cfg->deep_log_path, sizeof(cfg->deep_log_path), v);
+            else if (strcmp(k, "deep_log_ht_path") == 0) safe_copy(cfg->deep_log_ht_path, sizeof(cfg->deep_log_ht_path), v);
+            else if (strcmp(k, "deep_log_whos") == 0) safe_copy(cfg->deep_log_whos, sizeof(cfg->deep_log_whos), v);
+            else if (strcmp(k, "deep_log_exclude_whos") == 0) safe_copy(cfg->deep_log_exclude_whos, sizeof(cfg->deep_log_exclude_whos), v);
+            else if (strcmp(k, "deep_log_include_btgw") == 0) parse_bool_val(v, &cfg->deep_log_include_btgw);
+            else if (strcmp(k, "deep_log_include_ht") == 0) parse_bool_val(v, &cfg->deep_log_include_ht);
             continue;
         }
 
@@ -553,6 +563,21 @@ bool gateway_config_save_yaml(const gateway_config_t *cfg, const char *path, cha
     if (cfg->ref_gateway_password[0]) {
         fprintf(fp, "  ref_gateway_password: "); yaml_write_quoted(fp, cfg->ref_gateway_password); fprintf(fp, "\n");
     }
+    fprintf(fp, "  deep_log_enabled: %s\n", cfg->deep_log_enabled ? "true" : "false");
+    if (cfg->deep_log_path[0]) {
+        fprintf(fp, "  deep_log_path: "); yaml_write_quoted(fp, cfg->deep_log_path); fprintf(fp, "\n");
+    }
+    if (cfg->deep_log_ht_path[0]) {
+        fprintf(fp, "  deep_log_ht_path: "); yaml_write_quoted(fp, cfg->deep_log_ht_path); fprintf(fp, "\n");
+    }
+    if (cfg->deep_log_whos[0]) {
+        fprintf(fp, "  deep_log_whos: "); yaml_write_quoted(fp, cfg->deep_log_whos); fprintf(fp, "\n");
+    }
+    if (cfg->deep_log_exclude_whos[0]) {
+        fprintf(fp, "  deep_log_exclude_whos: "); yaml_write_quoted(fp, cfg->deep_log_exclude_whos); fprintf(fp, "\n");
+    }
+    fprintf(fp, "  deep_log_include_btgw: %s\n", cfg->deep_log_include_btgw ? "true" : "false");
+    fprintf(fp, "  deep_log_include_ht: %s\n", cfg->deep_log_include_ht ? "true" : "false");
     fprintf(fp, "\n");
 
     fprintf(fp, "web_gui:\n");

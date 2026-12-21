@@ -98,6 +98,8 @@ typedef struct {
     bool has_last_a0;
     uint8_t last_a0_addr;
     uint8_t last_a0_sys;
+    uint8_t last_a0_td;
+    uint8_t last_a0_hdr_arg;
     uint8_t last_a0_bytes[3];
     int64_t last_a0_ts_ms;
     who18_seen32_t seen32[WHO18_SEEN32_CAP];
@@ -105,10 +107,30 @@ typedef struct {
 } who18_f521_ctx_t;
 
 typedef struct {
+    bool active;
+    uint8_t d1;
+    uint8_t mp;
+    uint8_t lr;
+    uint8_t data[64];
+    size_t len;
+    int64_t ts_ms;
+} who22_rds_ctx_t;
+
+typedef struct {
+    bool active;
+    uint8_t src;
+    char buf[256];
+    size_t len;
+    int64_t ts_ms;
+} who16_rds_ctx_t;
+
+typedef struct {
     scs_pending_req_t entries[SCS_CTX_CAP];
     size_t head;
     who3_f521_ctx_t who3;
     who18_f521_ctx_t who18;
+    who22_rds_ctx_t who22_rds;
+    who16_rds_ctx_t who16_rds;
 } scs_tx_ctx_t;
 
 void scs_tx_ctx_init(scs_tx_ctx_t *ctx);
@@ -119,12 +141,8 @@ bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, siz
 size_t who18_autoupdate_tick(long long now_sec, scs_frame_t *out_frames, size_t max_frames);
 int who18_autoupdate_get(const char *where, int type);
 
-/* WHO=17 Stateful Scene / Task Manager engine */
-void who17_reset(void);
-bool who17_register_scene_action(int id, const char *start_own, const char *stop_own,
-                                 unsigned int duration_sec);
-size_t who17_tick(long long now_sec, scs_frame_t *out_frames, size_t max_frames,
-                  char *out_events, size_t events_cap);
+/* WHO=13 Time-Master Date+Time SCS bus frames (returns 2, or 0 in 23:50..00:10 window) */
+size_t who13_build_datetime_frames(scs_frame_t out_frames[2]);
 
 #ifdef __cplusplus
 }

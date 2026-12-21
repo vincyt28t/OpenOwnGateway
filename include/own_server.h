@@ -21,6 +21,12 @@ void own_server_set_unknown_log(bool enabled, const char *log_path);
 bool own_server_get_unknown_log(void);
 void own_server_set_ref_gateway(bool enabled, const char *host, uint16_t port, const char *password);
 
+/* Enables/disables independent deep logging (OWN/SCS/optional BT_GW) with WHO filter,
+ * plus optional separate HomeTouch log file. Does not affect unknown_frames.log. */
+void own_server_set_deep_log(bool enabled, const char *log_path, const char *ht_log_path,
+                             const char *include_whos, const char *exclude_whos,
+                             bool include_btgw, bool include_ht);
+
 typedef struct {
     uint64_t seq;
     long long ts_ms;

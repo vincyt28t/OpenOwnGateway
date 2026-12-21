@@ -1,3 +1,12 @@
+## 1.0.3
+
+### MH202 + F461 Cross-Audit, WHO 3 & WHO 16, F521 Live Fix & Deep Frame Logging
+- **Core & Multi-Bus:** Fixed `"00"`/`"100"` area addressing, `#3` local bus suffix, `1..15` group limits, `EC`/`E4` generic fallback, `WHO=14` `arg == 0x00`, and TX/RX context matching.
+- **WHO 0/1/2/4/5/6/8/9/13/15/18/22/25/10xx:** Cross-audited against MH202 & F461 decompilations (removed out-of-scope WHO=17; added WHO=5 PIN arming/disarming, WHO=13 Time-Master bus auto-reply, WHO=4 zone/central fixes, WHO=18/22 extended & continuous flow, WHO=18 F521 back-to-back `0x15` -> `0x17` `DIM=53` broadcast fix, WHO=25 CEN+/Dry Contact/IR).
+- **WHO 3 & WHO 16:** Fixed WHO=3 `*#3*#N##` (`AA 00 16 14`), added WHO=16 `des_lo=0x02` `cmd=0x8F` RX, `D1 <S> F8 34 02` freq+station format, `DC 00 F8 34` channel matrix, and multi-frame RDS (`D1 <S> F8 35`).
+- **Deep Frame Logging & Web GUI:** Added raw OWN/SCS/HomeTouch deep frame logging (`deep_log_*` config, `/api/deep_log`, `/api/deep_ht_log`), `10ms` SCSGate `select()` tick, and exposed `Battery Entity` / `Battery Level Entity` for alarm sensors in the Web GUI.
+- **Documentation & Attribution:** Added complete EN/IT configuration & code architecture docs (`docs/DOCUMENTATION_*.md`, `docs/CODE_ARCHITECTURE_*.md`), and corrected SCSGate author attribution to Guido Pagani (`panoramica.pdf`).
+
 ## 1.0.2
 
 ### F461 Decompilation Alignment & Bug Fixes

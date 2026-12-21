@@ -4,14 +4,29 @@
   <img src="icon.jpeg" width="260" alt="OpenOwnGateway">
 </p>
 
-Pure C11 **clean-room** gateway (zero proprietary BTicino binaries) for the **BTicino SCS** home automation bus via the **[SCSGate](http://guidopic.altervista.org/esp_scsgate/espscsgate.pdf)** serial interface. It exposes a cross-platform **OpenWebNet TCP (`:20000`)** server (**Windows**, **Linux**, **ARM / Raspberry Pi**, **Docker**, **Home Assistant Add-on**) and integrates, as separate optional modules, a **Web GUI Studio (`:8088`)** and an **HTTPS/WSS/mDNS Bridge (`:8080`) for BTicino HomeTouch 3488** synchronized with **Home Assistant**, allowing HomeTouch panels configured on the plant to be used at their full functionality. It also supports managing virtually all BTicino SCS devices and configuring them via **MyHOME Suite** (in both advanced and virtual modes), making it one of the most complete open-source BTicino SCS gateways available.
+**Open-source BTicino / Legrand MyHOME (MyHome) SCS gateway**, written in pure C11, providing direct access to the BTicino SCS home automation bus through the **SCSGate** serial interface.
+
+OpenOwnGateway implements an independent, cross-platform **OpenWebNet TCP/IP server**, enabling communication between physical SCS devices and compatible clients such as **Home Assistant, MyHOME Suite and other OpenWebNet applications**.
+
+The project also provides an optional **Home Assistant Add-on**, a **BTicino HomeTouch 3488 HTTPS/WSS bridge**, and an integrated **Web GUI Studio** for configuration, monitoring and diagnostics.
+
+Unlike proprietary BTicino gateways, OpenOwnGateway is a completely independent, clean-room implementation developed without proprietary BTicino binaries.
+
+It supports a broad range of SCS `WHO` categories, with implementation and hardware verification status documented in the compatibility matrix below.
 
 ---
+---
 
-> ### ⚠️ Project Status (v1.0.2)
-> The codebase is still in an early stage and **not all `WHO` categories or physical SCS devices have been tested on real hardware**, as not every actuator or control unit on the market is available for testing. Bugs or incompatibilities on specific devices may still occur.
+> ### ⚠️ Project Status (v1.0.3)
+> The codebase is actively evolving and **not all `WHO` categories or physical SCS devices have been tested on real hardware**, as not every actuator or control unit on the market is available for testing. Bugs or incompatibilities on specific devices may still occur.
+>
+> 📖 **Documentation (Setup & Every Parameter):** **[English (EN)](docs/DOCUMENTATION_EN.md)** | **[Italiano (IT)](docs/DOCUMENTATION_IT.md)**
+>
+> 🧠 **Code & Protocol Architecture:** **[English (EN)](docs/CODE_ARCHITECTURE_EN.md)** | **[Italiano (IT)](docs/CODE_ARCHITECTURE_IT.md)**
 >
 > **Bug Reports:** if a command fails or an SCS frame is not decoded properly, please open a GitHub Issue attaching the device model and the log collected with `-v` (`verbose: true`) and `unknown_log: true`.
+>
+> **Feature Requests & Suggestions:** any ideas, advice, or requests for new features and improvements are always welcome! Feel free to open a GitHub Issue to suggest new capabilities or enhancements.
 >
 > Community feedback and issue reports are very welcome and help make the project more complete with every fix.
 
@@ -19,9 +34,14 @@ Pure C11 **clean-room** gateway (zero proprietary BTicino binaries) for the **BT
 
 ## 1. SCS Bus Interface: SCSGate (Hardware Requirement)
 
-**OpenOwnGateway** uses the open hardware/firmware **[SCSGate](http://guidopic.altervista.org/esp_scsgate/espscsgate.pdf)** project by **Guido Piovene** (thank you for providing the board for testing) as its physical bridge to the 27 V SCS bus, alongside the community [`flavio/scsgate`](https://github.com/flavio/scsgate) ecosystem.
+**OpenOwnGateway** uses the open hardware/firmware **[SCSGate](https://guidopic.altervista.org/esp_scsgate/panoramica.pdf)** project by **Guido Pagani** (thank you for providing the board for testing) as its physical bridge to the 27 V SCS bus, alongside the community [`flavio/scsgate`](https://github.com/flavio/scsgate) ecosystem.
 
 Without an SCSGate module connected via USB/UART, the gateway cannot communicate with the physical SCS bus (it can still be started with `--dry-run` to test frame translation, or to run only the HomeTouch/HA bridge).
+
+- **Supported Hardware:**
+  - **SCSGate USB** (plug & play via USB-serial on Linux/HA/Windows).
+  - **SCSGate Rasby** (direct UART connection on Raspberry Pi GPIO `/dev/serial0`, or usable on any PC/Mini-PC/VM via a standard **UART-to-USB** converter).
+- **Upcoming Support:** Support for **`esp_scsgate`** (Wi-Fi/TCP bridge) is planned and will be added soon. See [Documentation (EN)](docs/DOCUMENTATION_EN.md) / [Documentazione (IT)](docs/DOCUMENTATION_IT.md) for wiring and setup details.
 
 ### Serial Driver (`src/scsgate.c`)
 - **Parameters:** `115200 8N1` non-blocking (Win32 `COMx` on Windows, POSIX `termios` `/dev/ttyUSB*` on Linux/ARM).
@@ -60,7 +80,7 @@ Without an SCSGate module connected via USB/UART, the gateway cannot communicate
 
 The `OWN ↔ SCS` translators in `src/translators/` were built in *clean-room* style by comparing the official `WHO_0..25.pdf` specifications with libraries extracted from real firmware:
 - **From BTicino `F461` (`01.00.05` / `02.00.11`):** `openserver`/`scsserver` architecture (`*98*2##`, `98/99`), `WHO=0, 1, 14, 15` (`bt_luci`), `WHO=2` (`libplug_automation_tr`), `WHO=4` (`bt_termo`), `WHO=9` (`libplug_aux_tr`), `WHO=13` (OS + profile), `WHO=18` (`bt_supervisione`), `WHO=22` (`bt_multi`, + RDS/Preset from MHS1), `WHO=25`, base `WHO=10xx` (`bt_device`, `libopenscs`, `libdiag`).
-- **From BTicino `MH202` (`01.00.24`, executed in `qemu-arm` + `dlopen`):** `WHO=3` (`bt_energia`), `WHO=5` (`libplug_alarm_tr.so` — TX/RX alignment over 61 real frames), `WHO=6` and `WHO=8` (`bt_vct`), `WHO=16` (`bt_difson`), `WHO=17` (`bt_taskmanager`), extended `WHO=10xx` (`libdiag.so.0.0`: `DiagGenTr`, Key Objects, DALI, PPT Scenarios, `OPN_OpenScsDiagIdTr`).
+- **From BTicino `MH202` (`01.00.24`, executed in `qemu-arm` + `dlopen`):** `WHO=3` (`bt_energia`), `WHO=5` (`libplug_alarm_tr.so` — TX/RX alignment over 61 real frames), `WHO=6` and `WHO=8` (`bt_vct`), `WHO=16` (`bt_difson`), extended `WHO=10xx` (`libdiag.so.0.0`: `DiagGenTr`, Key Objects, DALI, PPT Scenarios, `OPN_OpenScsDiagIdTr`).
 
 ### Verification Levels Performed
 1. **🟢 Real SCS Bus (`COM5` SCSGate + `MyHomeServer1` + `MyHomeSuite`):** live tests on a physical installation with an SCSGate adapter. *(The HomeTouch 3488 panel was tested separately for Module 2 HTTPS/WSS only).*
@@ -166,7 +186,7 @@ openowngateway [-c <config.yaml>] [-b <bind_ip>] [-p <port>] [-P <pwd> | -F <pwd
 
 ## 6. Credits & License
 
-- **Hardware / SCS Bus Protocol:** **[SCSGate / ESP_SCSGATE](http://guidopic.altervista.org/esp_scsgate/espscsgate.pdf)** (Guido Piovene) & [`flavio/scsgate`](https://github.com/flavio/scsgate).
+- **Hardware / SCS Bus Protocol:** **[SCSGate / ESP_SCSGATE](https://guidopic.altervista.org/esp_scsgate/panoramica.pdf)** (Guido Pagani) & [`flavio/scsgate`](https://github.com/flavio/scsgate).
 - **Full Dependencies & Credits:** [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (**cJSON**, **OpenSSL**, **MinGW-w64**, **jq**, **OWNd**).
 - **License:** [`LICENSE`](LICENSE) — **GNU GPLv3 / Dual Commercial License** (open source under GNU GPLv3 with author attribution and copyleft for published modifications; integration into closed/proprietary commercial products requires a direct commercial license agreement with the author).
 

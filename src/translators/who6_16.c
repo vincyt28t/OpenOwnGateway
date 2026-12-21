@@ -2,7 +2,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 /* WHO=6 & WHO=8 shared Video Door Entry / Riser Bus helpers (MH202 bt_vct) */
 static bool who6_8_parse_where(const char *w, uint8_t *dove, bool *has_bus, uint8_t *bus) {
@@ -41,10 +40,6 @@ static bool who6_8_parse_where(const char *w, uint8_t *dove, bool *has_bus, uint
     }
     if (tr_parse_int_range(base, 4000, 4255, &val)) {
         *dove = (uint8_t)(val - 4000);
-        if (!*has_bus) {
-            *has_bus = true;
-            *bus = 2; /* 40xx riser address in bt_vct */
-        }
         return true;
     }
     return false;
@@ -113,7 +108,7 @@ bool translate_who6(const own_frame_t *in, own_to_scs_result_t *out) {
     if (!who6_8_parse_what(in->what, &what, &extra)) {
         return false;
     }
-    if (extra > 0 && what != 31) {
+    if (extra > 0 && what != 31 && what != 32) {
         return false;
     }
     uint8_t dove = 0, bus = 0;
@@ -126,7 +121,7 @@ bool translate_who6(const own_frame_t *in, own_to_scs_result_t *out) {
         case 31:
         case 32:
             return who6_8_emit_std_or_bus(out, 0x98, dove, 0x60, 0xA0, has_bus, bus) &&
-                   who6_8_emit_std_or_bus(out, 0xA6, dove, 0x60, 0x00, has_bus, bus);
+                   who6_8_emit_std_or_bus(out, 0xA0, dove, 0x60, 0x01, has_bus, bus);
         case 1:
             return who6_8_emit_std_or_bus(out, 0x98, dove, 0x60, 0xA4, has_bus, bus);
         case 9:
@@ -362,15 +357,19 @@ bool translate_who8(const own_frame_t *in, own_to_scs_result_t *out) {
         case 9:
             return who6_8_emit_std_or_bus(out, 0xB5, pe, 0x60, 0x88, has_bus, bus);
         case 1:
-            return who6_8_emit_std_or_bus(out, 0x98, pe, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x98, pe, 0x60, 0xA0, has_bus, bus) &&
+                   who6_8_emit_std_or_bus(out, 0xA0, pe, 0x60, 0x01, has_bus, bus);
         case 10:
+        case 19:
             return who6_8_emit_std_or_bus(out, 0x96, pe, 0x60, 0xA4, has_bus, bus);
         case 11:
             return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA0, has_bus, bus);
         case 12:
+        case 21:
             return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA4, has_bus, bus);
         case 22:
-            return who6_8_emit_std_or_bus(out, 0xB6, pe, 0x60, 0x01, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA0, has_bus, bus);
+        case 20:
         case 23:
             return who6_8_emit_std_or_bus(out, 0x96, pe, 0x60, 0xA0, has_bus, bus);
         case 24:
@@ -378,226 +377,4 @@ bool translate_who8(const own_frame_t *in, own_to_scs_result_t *out) {
         default:
             return false;
     }
-}
-
-/*
- * WHO=17 Scenario / Task Manager (WHO_17.pdf v1.0)
- * WHAT: 1=Start, 2=Stop, 3=Enable, 4=Disable; WHERE: 0 (General) or 1..300
- * Status reply: *17*[1-2]*<where>## followed by *17*[3-4]*<where>## and *#*1##.
- * Supports local stateful execution tracking, enable/disable gating, optional
- * bound OWN->SCS action dispatch on start/stop, and timed scene completion.
- */
-typedef struct {
-    bool defined;
-    uint8_t run_state;      /* 1 = Started, 2 = Stopped */
-    uint8_t enabled_state;  /* 3 = Enabled, 4 = Disabled */
-    uint32_t run_count;
-    unsigned int duration_sec;
-    long long started_at_sec;
-    char start_own[64];
-    char stop_own[64];
-} who17_scene_t;
-
-static who17_scene_t s_who17_scenes[301];
-
-static void who17_init_scene_if_needed(int id) {
-    if (id < 1 || id > 300 || s_who17_scenes[id].defined) {
-        return;
-    }
-    s_who17_scenes[id].defined = true;
-    s_who17_scenes[id].run_state = 2;
-    s_who17_scenes[id].enabled_state = 3;
-}
-
-static void who17_append_action_frames(const char *cmd_str, own_to_scs_result_t *out) {
-    if (!cmd_str || cmd_str[0] == '\0' || !out) {
-        return;
-    }
-    own_frame_t act_own;
-    own_to_scs_result_t act_res;
-    if (!own_parse_frame(cmd_str, &act_own) || act_own.who == 17) {
-        return; /* guard against recursive WHO=17 loop */
-    }
-    if (own_to_scs(&act_own, &act_res) && !act_res.handled_locally) {
-        for (size_t i = 0; i < act_res.frame_count && out->frame_count < SCS_MAX_FRAMES; ++i) {
-            out->frames[out->frame_count++] = act_res.frames[i];
-        }
-    }
-}
-
-static bool who17_apply_what(int id, int what, own_to_scs_result_t *out) {
-    who17_init_scene_if_needed(id);
-    who17_scene_t *sc = &s_who17_scenes[id];
-    switch (what) {
-        case 1: /* Start Scene */
-            if (sc->enabled_state == 4) {
-                return false; /* Disabled scene cannot be started */
-            }
-            sc->run_state = 1;
-            sc->run_count++;
-            sc->started_at_sec = (long long)time(NULL);
-            who17_append_action_frames(sc->start_own, out);
-            return true;
-        case 2: /* Stop Scene */
-            sc->run_state = 2;
-            sc->started_at_sec = 0;
-            who17_append_action_frames(sc->stop_own, out);
-            return true;
-        case 3: /* Enable Scene */
-            sc->enabled_state = 3;
-            return true;
-        case 4: /* Disable Scene */
-            sc->enabled_state = 4;
-            if (sc->run_state == 1) {
-                sc->run_state = 2;
-                sc->started_at_sec = 0;
-                who17_append_action_frames(sc->stop_own, out);
-            }
-            return true;
-        default:
-            return false;
-    }
-}
-
-static bool who17_append_str(char *buf, size_t cap, size_t *pos, const char *str) {
-    size_t len = strlen(str);
-    if (*pos + len >= cap) {
-        return false;
-    }
-    memcpy(buf + *pos, str, len);
-    *pos += len;
-    buf[*pos] = '\0';
-    return true;
-}
-
-void who17_reset(void) {
-    memset(s_who17_scenes, 0, sizeof(s_who17_scenes));
-}
-
-bool who17_register_scene_action(int id, const char *start_own, const char *stop_own,
-                                 unsigned int duration_sec) {
-    if (id < 1 || id > 300) {
-        return false;
-    }
-    who17_init_scene_if_needed(id);
-    who17_scene_t *sc = &s_who17_scenes[id];
-    sc->duration_sec = duration_sec;
-    if (start_own && start_own[0] != '\0') {
-        own_frame_t f;
-        if (!own_parse_frame(start_own, &f) || f.who == 17 || strlen(start_own) >= sizeof(sc->start_own)) {
-            return false;
-        }
-        snprintf(sc->start_own, sizeof(sc->start_own), "%s", start_own);
-    } else {
-        sc->start_own[0] = '\0';
-    }
-    if (stop_own && stop_own[0] != '\0') {
-        own_frame_t f;
-        if (!own_parse_frame(stop_own, &f) || f.who == 17 || strlen(stop_own) >= sizeof(sc->stop_own)) {
-            return false;
-        }
-        snprintf(sc->stop_own, sizeof(sc->stop_own), "%s", stop_own);
-    } else {
-        sc->stop_own[0] = '\0';
-    }
-    return true;
-}
-
-size_t who17_tick(long long now_sec, scs_frame_t *out_frames, size_t max_frames,
-                  char *out_events, size_t events_cap) {
-    size_t fcnt = 0;
-    size_t epos = 0;
-    if (out_events && events_cap > 0) {
-        out_events[0] = '\0';
-    }
-    for (int id = 1; id <= 300; ++id) {
-        who17_scene_t *sc = &s_who17_scenes[id];
-        if (!sc->defined || sc->run_state != 1 || sc->duration_sec == 0) {
-            continue;
-        }
-        if (now_sec - sc->started_at_sec >= (long long)sc->duration_sec) {
-            sc->run_state = 2;
-            sc->started_at_sec = 0;
-            if (sc->stop_own[0] != '\0' && out_frames && fcnt < max_frames) {
-                own_frame_t act_own;
-                own_to_scs_result_t act_res;
-                if (own_parse_frame(sc->stop_own, &act_own) && act_own.who != 17 &&
-                    own_to_scs(&act_own, &act_res) && !act_res.handled_locally) {
-                    for (size_t i = 0; i < act_res.frame_count && fcnt < max_frames; ++i) {
-                        out_frames[fcnt++] = act_res.frames[i];
-                    }
-                }
-            }
-            if (out_events && events_cap > 0) {
-                char ev[32];
-                snprintf(ev, sizeof(ev), "*17*2*%d##", id);
-                (void)who17_append_str(out_events, events_cap, &epos, ev);
-            }
-        }
-    }
-    return fcnt;
-}
-
-bool translate_who17(const own_frame_t *in, own_to_scs_result_t *out) {
-    int id = 0;
-    if (!tr_parse_int_range(in->where, 0, 300, &id)) {
-        return false;
-    }
-
-    if (in->type == OWN_TYPE_STATUS_REQ) {
-        out->handled_locally = true;
-        size_t rpos = 0;
-        size_t epos = 0;
-        out->local_reply[0] = '\0';
-        out->local_event[0] = '\0';
-        if (id == 0) {
-            for (int i = 1; i <= 300; ++i) {
-                if (!s_who17_scenes[i].defined) {
-                    continue;
-                }
-                char pair[64];
-                snprintf(pair, sizeof(pair), "*17*%u*%d##*17*%u*%d##",
-                         (unsigned)s_who17_scenes[i].run_state, i,
-                         (unsigned)s_who17_scenes[i].enabled_state, i);
-                if (rpos + strlen(pair) + sizeof(OWN_ACK) >= sizeof(out->local_reply)) {
-                    break;
-                }
-                who17_append_str(out->local_reply, sizeof(out->local_reply), &rpos, pair);
-                (void)who17_append_str(out->local_event, sizeof(out->local_event), &epos, pair);
-            }
-            who17_append_str(out->local_reply, sizeof(out->local_reply), &rpos, OWN_ACK);
-            return true;
-        }
-        uint8_t rstate = s_who17_scenes[id].defined ? s_who17_scenes[id].run_state : 2;
-        uint8_t estate = s_who17_scenes[id].defined ? s_who17_scenes[id].enabled_state : 3;
-        snprintf(out->local_reply, sizeof(out->local_reply), "*17*%u*%d##*17*%u*%d##%s",
-                 (unsigned)rstate, id, (unsigned)estate, id, OWN_ACK);
-        snprintf(out->local_event, sizeof(out->local_event), "*17*%u*%d##*17*%u*%d##",
-                 (unsigned)rstate, id, (unsigned)estate, id);
-        return true;
-    }
-
-    if (in->type == OWN_TYPE_CMD) {
-        int what = 0;
-        if (!tr_parse_int_range(in->what, 1, 4, &what)) {
-            return false;
-        }
-        if (id == 0) {
-            for (int i = 1; i <= 300; ++i) {
-                if (s_who17_scenes[i].defined) {
-                    (void)who17_apply_what(i, what, out);
-                }
-            }
-        } else {
-            if (!who17_apply_what(id, what, out)) {
-                return false;
-            }
-        }
-        out->handled_locally = true;
-        snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
-        snprintf(out->local_event, sizeof(out->local_event), "*17*%d*%d##", what, id);
-        return true;
-    }
-
-    return false;
 }

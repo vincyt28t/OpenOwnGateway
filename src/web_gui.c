@@ -329,6 +329,11 @@ static char *build_config_json(const gateway_config_t *cfg) {
     cJSON_AddStringToObject(gw, "ref_gateway_host", cfg->ref_gateway_host);
     cJSON_AddNumberToObject(gw, "ref_gateway_port", cfg->ref_gateway_port > 0 ? cfg->ref_gateway_port : 20000);
     cJSON_AddStringToObject(gw, "ref_gateway_password", cfg->ref_gateway_password);
+    cJSON_AddBoolToObject(gw, "deep_log_enabled", cfg->deep_log_enabled);
+    cJSON_AddStringToObject(gw, "deep_log_whos", cfg->deep_log_whos);
+    cJSON_AddStringToObject(gw, "deep_log_exclude_whos", cfg->deep_log_exclude_whos);
+    cJSON_AddBoolToObject(gw, "deep_log_include_btgw", cfg->deep_log_include_btgw);
+    cJSON_AddBoolToObject(gw, "deep_log_include_ht", cfg->deep_log_include_ht);
 
     cJSON *wg = cJSON_AddObjectToObject(root, "web_gui");
     cJSON_AddBoolToObject(wg, "enabled", cfg->web_gui.enabled);
@@ -471,6 +476,14 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
         const cJSON *rgp = cJSON_GetObjectItemCaseSensitive(gw, "ref_gateway_port");
         if (cJSON_IsNumber(rgp) && rgp->valueint > 0 && rgp->valueint <= 65535) next_p->ref_gateway_port = (uint16_t)rgp->valueint;
         json_secret(gw, "ref_gateway_password", next_p->ref_gateway_password, sizeof(next_p->ref_gateway_password));
+        const cJSON *dle = cJSON_GetObjectItemCaseSensitive(gw, "deep_log_enabled");
+        if (cJSON_IsBool(dle)) next_p->deep_log_enabled = cJSON_IsTrue(dle);
+        json_str(gw, "deep_log_whos", next_p->deep_log_whos, sizeof(next_p->deep_log_whos));
+        json_str(gw, "deep_log_exclude_whos", next_p->deep_log_exclude_whos, sizeof(next_p->deep_log_exclude_whos));
+        const cJSON *dlb = cJSON_GetObjectItemCaseSensitive(gw, "deep_log_include_btgw");
+        if (cJSON_IsBool(dlb)) next_p->deep_log_include_btgw = cJSON_IsTrue(dlb);
+        const cJSON *dlh = cJSON_GetObjectItemCaseSensitive(gw, "deep_log_include_ht");
+        if (cJSON_IsBool(dlh)) next_p->deep_log_include_ht = cJSON_IsTrue(dlh);
     }
     const cJSON *wg = cJSON_GetObjectItemCaseSensitive(root, "web_gui");
     if (wg) {
@@ -627,6 +640,33 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
         own_server_set_unknown_log(cfg->unknown_log, ulog);
         own_server_set_ref_gateway(cfg->ref_gateway_enabled, cfg->ref_gateway_host,
                                    cfg->ref_gateway_port, cfg->ref_gateway_password);
+        {
+            char dlog[300] = {0}, dhlog[300] = {0};
+            for (int which = 0; which < 2; ++which) {
+                char *dst = (which == 0) ? dlog : dhlog;
+                const char *custom = (which == 0) ? cfg->deep_log_path : cfg->deep_log_ht_path;
+                const char *fname = (which == 0) ? "deep_frames.log" : "deep_hometouch.log";
+                size_t flen = strlen(fname) + 1;
+                if (custom[0]) {
+                    snprintf(dst, 300, "%s", custom);
+                } else if (cfg->config_path[0]) {
+                    snprintf(dst, 300, "%s", cfg->config_path);
+                    char *sl = strrchr(dst, '/');
+                    char *bs = strrchr(dst, '\\');
+                    char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
+                    if (sep && (size_t)(dst + 300 - (sep + 1)) >= flen) {
+                        snprintf(sep + 1, (size_t)(dst + 300 - (sep + 1)), "%s", fname);
+                    } else {
+                        snprintf(dst, 300, "%s", fname);
+                    }
+                } else {
+                    snprintf(dst, 300, "%s", fname);
+                }
+            }
+            own_server_set_deep_log(cfg->deep_log_enabled, dlog, dhlog,
+                                    cfg->deep_log_whos, cfg->deep_log_exclude_whos,
+                                    cfg->deep_log_include_btgw, cfg->deep_log_include_ht);
+        }
     }
     free(next_p);
     return ok;
@@ -892,6 +932,66 @@ static void handle_http_request(wg_client_t *c, const char *method, const char *
         }
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "path", ulog);
+        cJSON_AddStringToObject(o, "content", buf ? buf : "");
+        free(buf);
+        char *out = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        send_http_json(c->fd, 200, "OK", out ? out : "{}");
+        free(out);
+        drop_wg_client(c);
+        return;
+    }
+
+    if ((strcmp(method, "GET") == 0 && (strcmp(path, "/api/deep_log") == 0 || strcmp(path, "/api/deep_ht_log") == 0)) ||
+        (strcmp(method, "POST") == 0 && (strcmp(path, "/api/deep_log/clear") == 0 || strcmp(path, "/api/deep_ht_log/clear") == 0))) {
+        bool is_ht = (strstr(path, "deep_ht_log") != NULL);
+        bool is_clear = (strcmp(method, "POST") == 0);
+        const char *fname = is_ht ? "deep_hometouch.log" : "deep_frames.log";
+        const char *custom = (g_wg_cfg ? (is_ht ? g_wg_cfg->deep_log_ht_path : g_wg_cfg->deep_log_path) : "");
+        char lpath[300];
+        if (custom && custom[0]) {
+            snprintf(lpath, sizeof(lpath), "%s", custom);
+        } else if (g_wg_cfg && g_wg_cfg->config_path[0]) {
+            snprintf(lpath, sizeof(lpath), "%s", g_wg_cfg->config_path);
+            char *sl = strrchr(lpath, '/');
+            char *bs = strrchr(lpath, '\\');
+            char *sep = (sl && bs) ? (sl > bs ? sl : bs) : (sl ? sl : bs);
+            if (sep && (size_t)(lpath + sizeof(lpath) - (sep + 1)) >= strlen(fname) + 1) {
+                snprintf(sep + 1, (size_t)(lpath + sizeof(lpath) - (sep + 1)), "%s", fname);
+            } else {
+                snprintf(lpath, sizeof(lpath), "%s", fname);
+            }
+        } else {
+            snprintf(lpath, sizeof(lpath), "%s", fname);
+        }
+        if (is_clear) {
+            FILE *cf = fopen(lpath, "wb");
+            if (cf) fclose(cf);
+            send_http_json(c->fd, 200, "OK", "{\"ok\":true}");
+            drop_wg_client(c);
+            return;
+        }
+        FILE *df = fopen(lpath, "rb");
+        char *buf = NULL;
+        long total_sz = 0;
+        if (df) {
+            fseek(df, 0, SEEK_END);
+            total_sz = ftell(df);
+            long read_sz = total_sz > 65536 ? 65536 : total_sz;
+            if (total_sz > 65536) fseek(df, total_sz - 65536, SEEK_SET);
+            else fseek(df, 0, SEEK_SET);
+            if (read_sz > 0) {
+                buf = (char *)malloc((size_t)read_sz + 1);
+                if (buf) {
+                    size_t nr = fread(buf, 1, (size_t)read_sz, df);
+                    buf[nr] = '\0';
+                }
+            }
+            fclose(df);
+        }
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "path", lpath);
+        cJSON_AddNumberToObject(o, "size_bytes", (double)total_sz);
         cJSON_AddStringToObject(o, "content", buf ? buf : "");
         free(buf);
         char *out = cJSON_PrintUnformatted(o);

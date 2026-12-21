@@ -124,6 +124,16 @@ bool tr_parse_scs_addr(const char *where, uint8_t *addr_out, bool *is_group,
         *is_gen = true;
         return true;
     }
+    if (strcmp(where, "00") == 0) {
+        *is_area = true;
+        *addr_out = 0x00;
+        return true;
+    }
+    if (strcmp(where, "100") == 0) {
+        *is_area = true;
+        *addr_out = 0x0A;
+        return true;
+    }
     if (where[0] == '#') {
         int grp = 0;
         if (!tr_parse_int_range(where + 1, 1, 255, &grp)) {
@@ -170,24 +180,39 @@ bool tr_parse_where_with_bus(const char *where, uint8_t *addr_out, bool *is_grou
                              bool *is_area, bool *is_gen, uint8_t *bus_out, bool *has_bus) {
     *has_bus = false;
     *bus_out = 0;
-    const char *tag = strstr(where, "#4#");
-    if (!tag) {
-        return tr_parse_scs_addr(where, addr_out, is_group, is_area, is_gen);
+    if (!where || !*where) {
+        return false;
     }
     char base[64];
-    size_t blen = (size_t)(tag - where);
-    if (blen == 0 || blen >= sizeof(base)) {
-        return false;
+    const char *tag = strstr(where, "#4#");
+    if (tag) {
+        size_t blen = (size_t)(tag - where);
+        if (blen == 0 || blen >= sizeof(base)) {
+            return false;
+        }
+        memcpy(base, where, blen);
+        base[blen] = '\0';
+        int bus = 0;
+        if (!tr_parse_int_range(tag + 3, 1, 15, &bus)) {
+            return false;
+        }
+        *has_bus = true;
+        *bus_out = (uint8_t)bus;
+        if (!tr_parse_scs_addr(base, addr_out, is_group, is_area, is_gen)) {
+            return false;
+        }
+        if (*is_group && (*addr_out < 1 || *addr_out > 15)) {
+            return false;
+        }
+        return true;
     }
-    memcpy(base, where, blen);
-    base[blen] = '\0';
-    int bus = 0;
-    if (!tr_parse_int_range(tag + 3, 1, 15, &bus)) {
-        return false;
+    size_t wlen = strlen(where);
+    if (wlen > 2 && wlen < sizeof(base) && strcmp(where + wlen - 2, "#3") == 0) {
+        memcpy(base, where, wlen - 2);
+        base[wlen - 2] = '\0';
+        return tr_parse_scs_addr(base, addr_out, is_group, is_area, is_gen);
     }
-    *has_bus = true;
-    *bus_out = (uint8_t)bus;
-    return tr_parse_scs_addr(base, addr_out, is_group, is_area, is_gen);
+    return tr_parse_scs_addr(where, addr_out, is_group, is_area, is_gen);
 }
 
 void tr_format_scs_addr(uint8_t b, char *out, size_t cap) {
@@ -228,7 +253,6 @@ bool own_to_scs(const own_frame_t *in, own_to_scs_result_t *out) {
         case 13: return translate_who13_local(in, out);
         case 14: return translate_who14(in, out);
         case 16: return translate_who16(in, out);
-        case 17: return translate_who17(in, out);
         case 18: return translate_who18(in, out);
         case 22: return translate_who22(in, out);
         case 25: return translate_who25(in, out);
@@ -267,7 +291,9 @@ void scs_tx_ctx_record(scs_tx_ctx_t *ctx, const own_frame_t *own, const own_to_s
     if (own->who == 3 && f->len == SCS_STD_LEN && f->bytes[1] == 0xAA && f->bytes[3] == 0x16) {
         ctx->who3.active = true;
         ctx->who3.req_dim = (own->type == OWN_TYPE_DIM_REQ) ? own->dim : -1;
-        ctx->who3.zone = (own->type == OWN_TYPE_STATUS_REQ && own->where[0] == '#') ? f->bytes[2] : 0;
+        ctx->who3.zone = (own->type == OWN_TYPE_STATUS_REQ && own->where[0] == '#')
+                             ? (uint8_t)atoi(own->where + 1)
+                             : 0;
         ctx->who3.pending_reg = 0;
         ctx->who3.reg_mask = 0;
         memset(ctx->who3.regs, 0, sizeof(ctx->who3.regs));
@@ -281,9 +307,17 @@ void scs_tx_ctx_record(scs_tx_ctx_t *ctx, const own_frame_t *own, const own_to_s
     e->has_dim_sub = own->has_dim_sub;
     if (f->len == SCS_EXT_LEN && (f->bytes[1] == 0xEC || f->bytes[1] == 0xE4)) {
         e->bus = f->bytes[2];
-        e->addr = (f->bytes[5] == 0xB8 || f->bytes[5] == 0xB3 || f->bytes[5] == 0xB5)
+        e->addr = (f->bytes[5] == 0xB8 || f->bytes[5] == 0xB1 ||
+                   f->bytes[5] == 0xB3 || f->bytes[5] == 0xB5)
                       ? f->bytes[6]
                       : f->bytes[5];
+        e->sys = 0;
+    } else if (f->len == SCS_STD_LEN) {
+        uint8_t d = f->bytes[1];
+        e->bus = 0;
+        e->addr = (own->who == 16 || d == 0xB1 || d == 0xB3 || d == 0xB5 || d == 0xB8 || d == 0xC1)
+                      ? f->bytes[2]
+                      : d;
         e->sys = 0;
     } else {
         e->bus = (f->len == SCS_EXT_LEN) ? (uint8_t)(f->bytes[3] >> 4) : 0;
@@ -316,16 +350,32 @@ static scs_pending_req_t *ctx_find_match(scs_tx_ctx_t *ctx, const scs_frame_t *i
                     e->valid = false;
                     continue;
                 }
-                if (des == 0xB8 && e->who == 0 && e->type == OWN_TYPE_STATUS_REQ && e->addr == loc) {
+                bool is_bcast = (des == 0xB1 || des == 0xB3 || des == 0xB5 || des == 0xB8);
+                uint8_t match_addr = is_bcast ? loc : des;
+                if (is_bcast && e->who == 0 && e->type == OWN_TYPE_STATUS_REQ && e->addr == loc) {
                     return e;
                 }
-                if (e->who == 2 && e->type == OWN_TYPE_STATUS_REQ &&
-                    (e->addr == des || e->addr == loc)) {
+                if (e->who == 2 && e->type == OWN_TYPE_STATUS_REQ && e->bus == 0 &&
+                    e->addr == match_addr) {
                     return e;
                 }
             }
         }
         uint8_t tp = (uint8_t)(des >> 4);
+        if (des == 0xB4 && loc == 0xC1 && cmd == 0x4C) {
+            for (size_t step = 1; step <= SCS_CTX_CAP; ++step) {
+                size_t idx = (ctx->head + SCS_CTX_CAP - step) % SCS_CTX_CAP;
+                scs_pending_req_t *e = &ctx->entries[idx];
+                if (!e->valid) continue;
+                if ((now - e->ts_ms) > 5000LL) {
+                    e->valid = false;
+                    continue;
+                }
+                if (e->who == 5 && (strncmp(e->what, "36#", 3) == 0 || strncmp(e->what, "50#", 3) == 0)) {
+                    return e;
+                }
+            }
+        }
         if ((tp == 0x09 || tp == 0x0A || tp == 0x0B) && (cmd & 0xF0) == 0x80) {
             for (size_t step = 1; step <= SCS_CTX_CAP; ++step) {
                 size_t idx = (ctx->head + SCS_CTX_CAP - step) % SCS_CTX_CAP;
@@ -362,12 +412,16 @@ static scs_pending_req_t *ctx_find_match(scs_tx_ctx_t *ctx, const scs_frame_t *i
             e->valid = false;
             continue;
         }
-        /* WHO 0 multi-bus EC/E4 B8 <addr> 15 00 -> *#0*... */
-        if ((des1 == 0xEC || des1 == 0xE4) && in->bytes[5] == 0xB8 &&
+        /* WHO 0 / WHO 2 multi-bus EC/E4 <des> <loc> 15 00 -> *#0*... / *#2*... */
+        if ((des1 == 0xEC || des1 == 0xE4) &&
             in->bytes[7] == 0x15 && in->bytes[8] == 0x00 &&
-            e->who == 0 && e->type == OWN_TYPE_STATUS_REQ &&
-            e->bus == des2 && e->addr == in->bytes[6]) {
-            return e;
+            (e->who == 0 || e->who == 2) && e->type == OWN_TYPE_STATUS_REQ && e->bus == des2) {
+            uint8_t d = in->bytes[5];
+            bool is_bcast = (d == 0xB1 || d == 0xB3 || d == 0xB5 || d == 0xB8);
+            uint8_t match_addr = is_bcast ? in->bytes[6] : d;
+            if (e->addr == match_addr && (e->who == 2 || is_bcast)) {
+                return e;
+            }
         }
         /* WHO 1 1#<spd> vs DIM 1 (both use 42 0D 00 00 <spd>) */
         if ((des1 == 0xD1 || des1 == 0xD2 || des1 == 0xD5) && (des3 & 0x0F) == 0x01 &&
@@ -390,8 +444,8 @@ static scs_pending_req_t *ctx_find_match(scs_tx_ctx_t *ctx, const scs_frame_t *i
             return e;
         }
         /* WHO 14 vs WHO 1 DIM 14 disambiguation */
-        if (des1 == 0xD1 && des3 == 0x01 && loc1 == 0x42 && loc2 == 0x14 &&
-            e->addr == des2 && (e->who == 14 || (e->who == 1 && e->dim == 14))) {
+        if (des1 == 0xD1 && des3 == 0x01 && loc1 == 0x42 && loc2 == 0x0B &&
+            e->addr == des2 && e->who == 1 && e->dim == 14) {
             return e;
         }
         /* WHO 18 DIM 511..513 vs DIM 56..58 disambiguation (shared 0x50 0x1A..0x1C) */
@@ -554,6 +608,7 @@ static int who18_code_to_dim(uint8_t code) {
     if (code == 0x12) return 54;
     if (code == 0x13) return 55;
     if (code == 0x14) return 56;
+    if (code == 0x19) return 510;
     return -1;
 }
 
@@ -635,6 +690,25 @@ static bool who18_emit_stream(scs_tx_ctx_t *ctx, char *out_own, size_t out_cap) 
         }
         return pos > 0;
     }
+    /* 5. FD=0x50, TD=0x19 -> DIM=510#<idx>*<vals>## */
+    if (td == 0x19 && n >= 3) {
+        size_t pos = 0;
+        uint16_t v0 = (uint16_t)(((uint16_t)b[1] << 8) | b[2]);
+        int w = snprintf(out_own + pos, out_cap - pos, "*#18*%s*510#%u*%u",
+                         where, (unsigned)b[0], (unsigned)v0);
+        if (w > 0 && (size_t)w < out_cap - pos) pos += (size_t)w;
+        for (size_t i = 3; i < n && pos < out_cap; ++i) {
+            w = snprintf(out_own + pos, out_cap - pos, "*%u", (unsigned)b[i]);
+            if (w < 0 || (size_t)w >= out_cap - pos) break;
+            pos += (size_t)w;
+        }
+        if (pos + 2 < out_cap) {
+            out_own[pos++] = '#';
+            out_own[pos++] = '#';
+            out_own[pos] = '\0';
+            return true;
+        }
+    }
     /* Generic fallback for 0x10..0x14 32-bit single values */
     if (td >= 0x10 && td <= 0x14 && n >= 4) {
         uint32_t val32 = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
@@ -700,6 +774,8 @@ static bool who18_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
                 ctx->who18.has_last_a0 = true;
                 ctx->who18.last_a0_addr = in->bytes[2];
                 ctx->who18.last_a0_sys = in->bytes[3];
+                ctx->who18.last_a0_td = ctx->who18.td;
+                ctx->who18.last_a0_hdr_arg = ctx->who18.buf[0];
                 ctx->who18.last_a0_bytes[0] = loc3;
                 ctx->who18.last_a0_bytes[1] = cmd;
                 ctx->who18.last_a0_bytes[2] = arg;
@@ -722,9 +798,145 @@ static bool who18_f521_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
             out_own[0] = '\0';
             return true;
         }
+        /* F521 back-to-back broadcast: 0x15 (DIM=51) A0 immediately followed by 0xA0 for 0x17 (DIM=53) */
+        if (rem == 0 && ctx->who18.has_last_a0 &&
+            ctx->who18.last_a0_td == 0x15 &&
+            (now - ctx->who18.last_a0_ts_ms) <= 2000LL &&
+            ctx->who18.last_a0_addr == in->bytes[2] &&
+            ctx->who18.last_a0_sys == in->bytes[3]) {
+            ctx->who18.addr = in->bytes[2];
+            ctx->who18.sys = in->bytes[3];
+            ctx->who18.td = 0x17;
+            ctx->who18.buf[0] = ctx->who18.last_a0_hdr_arg;
+            ctx->who18.buf[1] = loc3;
+            ctx->who18.buf[2] = cmd;
+            ctx->who18.buf[3] = arg;
+            ctx->who18.buf_len = 4;
+            bool ok = who18_emit_stream(ctx, out_own, out_cap);
+            ctx->who18.last_a0_td = 0x17;
+            ctx->who18.last_a0_bytes[0] = loc3;
+            ctx->who18.last_a0_bytes[1] = cmd;
+            ctx->who18.last_a0_bytes[2] = arg;
+            ctx->who18.last_a0_ts_ms = now;
+            ctx->who18.pending = false;
+            return ok;
+        }
         ctx->who18.pending = false;
     }
     return false;
+}
+
+static bool who22_rds_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
+                                 char *out_own, size_t out_cap) {
+    if (!ctx || !in || in->len != SCS_EXT_LEN) return false;
+    uint8_t d1 = in->bytes[1], mp = in->bytes[2], lr = in->bytes[3];
+    if ((d1 != 0xD1 && d1 != 0xD2 && d1 != 0xD5) || (lr & 0xF0) != 0x80 || in->bytes[4] != 0x35) {
+        return false;
+    }
+    int64_t now = ctx_now_ms();
+    if (ctx->who22_rds.active && (now - ctx->who22_rds.ts_ms) > 8000LL) {
+        ctx->who22_rds.active = false;
+    }
+    uint8_t loc2 = in->bytes[5], loc3 = in->bytes[6], cmd = in->bytes[7], arg = in->bytes[8];
+    if (loc2 == 0x01 && loc3 == 0xC0 && cmd == 0x02) {
+        ctx->who22_rds.active = true;
+        ctx->who22_rds.d1 = d1;
+        ctx->who22_rds.mp = mp;
+        ctx->who22_rds.lr = lr;
+        ctx->who22_rds.len = 0;
+        ctx->who22_rds.data[ctx->who22_rds.len++] = arg;
+        ctx->who22_rds.ts_ms = now;
+        out_own[0] = '\0';
+        return true;
+    }
+    if (!ctx->who22_rds.active || ctx->who22_rds.d1 != d1 ||
+        ctx->who22_rds.mp != mp || ctx->who22_rds.lr != lr) {
+        return false;
+    }
+    ctx->who22_rds.ts_ms = now;
+    if (arg == 0x04) {
+        for (int i = 0; i < 3 && ctx->who22_rds.len < sizeof(ctx->who22_rds.data); ++i) {
+            ctx->who22_rds.data[ctx->who22_rds.len++] = in->bytes[5 + i];
+        }
+        uint8_t r = (uint8_t)(lr & 0x0F);
+        uint8_t tp = (d1 == 0xD2) ? 0x0B : ((d1 == 0xD1) ? 0x09 : ((r == 0x01) ? 0x0A : 0x09));
+        char where[24];
+        if (tp == 0x0B && mp == 0x00 && r == 0x00) snprintf(where, sizeof(where), "0");
+        else if (tp == 0x0A && r == 0x01) snprintf(where, sizeof(where), "4#%u", (unsigned)mp);
+        else if (tp == 0x0A && r == 0x02) snprintf(where, sizeof(where), "%u", (unsigned)mp);
+        else if (tp == 0x09 && mp == 0xF0 && r == 0x00) snprintf(where, sizeof(where), "1#1");
+        else snprintf(where, sizeof(where), "3#%u#%u", (unsigned)mp, (unsigned)r);
+
+        size_t pos = 0;
+        int w = snprintf(out_own + pos, out_cap - pos, "*#22*%s*10", where);
+        if (w > 0 && (size_t)w < out_cap - pos) pos += (size_t)w;
+        for (size_t i = 0; i < ctx->who22_rds.len && pos < out_cap; ++i) {
+            w = snprintf(out_own + pos, out_cap - pos, "*%u", (unsigned)ctx->who22_rds.data[i]);
+            if (w < 0 || (size_t)w >= out_cap - pos) break;
+            pos += (size_t)w;
+        }
+        if (pos + 2 < out_cap) {
+            out_own[pos++] = '#';
+            out_own[pos++] = '#';
+            out_own[pos] = '\0';
+        }
+        ctx->who22_rds.active = false;
+        return true;
+    }
+    for (int i = 0; i < 4 && ctx->who22_rds.len < sizeof(ctx->who22_rds.data); ++i) {
+        ctx->who22_rds.data[ctx->who22_rds.len++] = in->bytes[5 + i];
+    }
+    out_own[0] = '\0';
+    return true;
+}
+
+static bool who16_rds_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
+                                 char *out_own, size_t out_cap) {
+    if (!ctx || !in || in->len != SCS_EXT_LEN ||
+        in->bytes[1] != 0xD1 || in->bytes[3] != 0xF8 || in->bytes[4] != 0x35) {
+        return false;
+    }
+    uint8_t src = in->bytes[2];
+    uint8_t loc2 = in->bytes[5];
+    uint8_t loc3 = in->bytes[6];
+    uint8_t cmd = in->bytes[7];
+    uint8_t arg = in->bytes[8];
+    if (loc2 == 0x01 && loc3 == 0xC0 && cmd == 0x02) {
+        ctx->who16_rds.active = true;
+        ctx->who16_rds.src = src;
+        ctx->who16_rds.ts_ms = ctx_now_ms();
+        int w = snprintf(ctx->who16_rds.buf, sizeof(ctx->who16_rds.buf), "%u", (unsigned)arg);
+        ctx->who16_rds.len = (w > 0 && (size_t)w < sizeof(ctx->who16_rds.buf)) ? (size_t)w : 0;
+        out_own[0] = '\0';
+        return true;
+    }
+    if (!ctx->who16_rds.active || src != ctx->who16_rds.src) {
+        return false;
+    }
+    if ((ctx_now_ms() - ctx->who16_rds.ts_ms) > 8000LL) {
+        ctx->who16_rds.active = false;
+        return false;
+    }
+    if (arg == 0x04) {
+        int w = snprintf(ctx->who16_rds.buf + ctx->who16_rds.len,
+                         sizeof(ctx->who16_rds.buf) - ctx->who16_rds.len,
+                         "*%u*%u*%u", (unsigned)loc2, (unsigned)loc3, (unsigned)cmd);
+        if (w > 0 && (size_t)w < sizeof(ctx->who16_rds.buf) - ctx->who16_rds.len) {
+            ctx->who16_rds.len += (size_t)w;
+        }
+        snprintf(out_own, out_cap, "*#16*10%u*8*%s##",
+                 (unsigned)ctx->who16_rds.src, ctx->who16_rds.buf);
+        ctx->who16_rds.active = false;
+        return true;
+    }
+    int w = snprintf(ctx->who16_rds.buf + ctx->who16_rds.len,
+                     sizeof(ctx->who16_rds.buf) - ctx->who16_rds.len,
+                     "*%u*%u*%u*%u", (unsigned)loc2, (unsigned)loc3, (unsigned)cmd, (unsigned)arg);
+    if (w > 0 && (size_t)w < sizeof(ctx->who16_rds.buf) - ctx->who16_rds.len) {
+        ctx->who16_rds.len += (size_t)w;
+    }
+    out_own[0] = '\0';
+    return true;
 }
 
 bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, size_t out_cap) {
@@ -732,6 +944,12 @@ bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, siz
         return true;
     }
     if (who18_f521_try_handle(ctx, in, out_own, out_cap)) {
+        return true;
+    }
+    if (who22_rds_try_handle(ctx, in, out_own, out_cap)) {
+        return true;
+    }
+    if (who16_rds_try_handle(ctx, in, out_own, out_cap)) {
         return true;
     }
     if (ctx && in && in->len == SCS_EXT_LEN &&
@@ -808,6 +1026,9 @@ bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, siz
                 }
             }
         }
+    } else if (m->who == 5 && in->len == SCS_STD_LEN && in->bytes[3] == 0x4C) {
+        int w5 = (strncmp(m->what, "50#", 3) == 0) ? 50 : 36;
+        snprintf(out_own, out_cap, "*5*%d*0##", w5);
     } else if (m->who == 14 && strncmp(out_own, "*#1*", 4) == 0) {
         char where[16];
         tr_format_scs_addr(in->bytes[2], where, sizeof(where));

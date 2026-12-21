@@ -292,6 +292,37 @@ static bool who13_get_distro_ver(int *v, int *r, int *b) {
 #endif
 }
 
+size_t who13_build_datetime_frames(scs_frame_t out_frames[2]) {
+    if (s_who13_tz_code < 0) {
+        s_who13_tz_code = who13_host_tz_code();
+    }
+    time_t now = (time_t)((long long)time(NULL) + s_who13_clock_offset);
+    struct tm tmv;
+#ifdef _WIN32
+    localtime_s(&tmv, &now);
+#else
+    localtime_r(&now, &tmv);
+#endif
+    /* F461/MH202 bt_device: skip 23:50..00:10 midnight window */
+    if ((tmv.tm_hour == 23 && tmv.tm_min >= 50) || (tmv.tm_hour == 0 && tmv.tm_min <= 10)) {
+        return 0;
+    }
+    int d = tmv.tm_mday, w = tmv.tm_wday, mo = tmv.tm_mon + 1, y = tmv.tm_year + 1900;
+    int h = tmv.tm_hour, m = tmv.tm_min, s = tmv.tm_sec, tz = s_who13_tz_code;
+    int cen = y / 100, yr = y % 100;
+    uint8_t dd_b = (uint8_t)(((d / 10) << 4) | (d % 10));
+    uint8_t wm_b = (uint8_t)(((w & 0x0F) << 4) | (mo & 0x0F));
+    uint8_t ce_b = (uint8_t)(((cen / 10) << 4) | (cen % 10));
+    uint8_t yr_b = (uint8_t)(((yr / 10) << 4) | (yr % 10));
+    uint8_t tz_scs = (uint8_t)((tz >= 100) ? (0x10 | ((tz - 100) & 0x0F)) : (tz & 0x0F));
+    uint8_t hh_b = (uint8_t)(((h / 10) << 4) | (h % 10));
+    uint8_t mm_b = (uint8_t)(((m / 10) << 4) | (m % 10));
+    uint8_t ss_b = (uint8_t)(((s / 10) << 4) | (s % 10));
+    scs_build_ext(&out_frames[0], 0xD2, 0x00, 0x09, 0x07, dd_b, wm_b, ce_b, yr_b);
+    scs_build_ext(&out_frames[1], 0xD2, 0x00, 0x09, 0x06, hh_b, mm_b, ss_b, tz_scs);
+    return 2;
+}
+
 bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
     if (s_who13_boot_time == 0) {
         s_who13_boot_time = time(NULL);
@@ -299,7 +330,7 @@ bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
     if (s_who13_tz_code < 0) {
         s_who13_tz_code = who13_host_tz_code();
     }
-    if (in->where[0] != '\0' && strcmp(in->where, "0") != 0) {
+    if (in->where[0] != '\0' && strcmp(in->where, "0") != 0 && strcmp(in->where, "#0") != 0) {
         return false;
     }
 
@@ -327,7 +358,17 @@ bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
             if (target == (time_t)-1) return false;
             s_who13_clock_offset = (long long)target - (long long)real_now;
             s_who13_tz_code = tz;
+            {
+                uint8_t tz_scs = (uint8_t)((tz >= 100) ? (0x10 | ((tz - 100) & 0x0F)) : (tz & 0x0F));
+                uint8_t hh_b = (uint8_t)(((h / 10) << 4) | (h % 10));
+                uint8_t mm_b = (uint8_t)(((m / 10) << 4) | (m % 10));
+                uint8_t ss_b = (uint8_t)(((s / 10) << 4) | (s % 10));
+                scs_build_ext(&out->frames[out->frame_count++], 0xD2, 0x00, 0x09, 0x06,
+                              hh_b, mm_b, ss_b, tz_scs);
+            }
             out->handled_locally = true;
+            snprintf(out->local_event, sizeof(out->local_event),
+                     "*#13**#0*%02d*%02d*%02d*%03d##", h, m, s, tz);
             snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
             return true;
         }
@@ -344,7 +385,18 @@ bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
             time_t target = mktime(&tm_cur);
             if (target == (time_t)-1) return false;
             s_who13_clock_offset = (long long)target - (long long)real_now;
+            {
+                int cen = y / 100, yr = y % 100;
+                uint8_t dd_b = (uint8_t)(((d / 10) << 4) | (d % 10));
+                uint8_t wm_b = (uint8_t)(((w & 0x0F) << 4) | (mo & 0x0F));
+                uint8_t ce_b = (uint8_t)(((cen / 10) << 4) | (cen % 10));
+                uint8_t yr_b = (uint8_t)(((yr / 10) << 4) | (yr % 10));
+                scs_build_ext(&out->frames[out->frame_count++], 0xD2, 0x00, 0x09, 0x07,
+                              dd_b, wm_b, ce_b, yr_b);
+            }
             out->handled_locally = true;
+            snprintf(out->local_event, sizeof(out->local_event),
+                     "*#13**#1*%02d*%02d*%02d*%04d##", w, d, mo, y);
             snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
             return true;
         }
@@ -368,6 +420,41 @@ bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
             if (target == (time_t)-1) return false;
             s_who13_clock_offset = (long long)target - (long long)real_now;
             s_who13_tz_code = tz;
+            {
+                uint8_t tz_scs = (uint8_t)((tz >= 100) ? (0x10 | ((tz - 100) & 0x0F)) : (tz & 0x0F));
+                uint8_t hh_b = (uint8_t)(((h / 10) << 4) | (h % 10));
+                uint8_t mm_b = (uint8_t)(((m / 10) << 4) | (m % 10));
+                uint8_t ss_b = (uint8_t)(((s / 10) << 4) | (s % 10));
+                int cen = y / 100, yr = y % 100;
+                uint8_t dd_b = (uint8_t)(((d / 10) << 4) | (d % 10));
+                uint8_t wm_b = (uint8_t)(((w & 0x0F) << 4) | (mo & 0x0F));
+                uint8_t ce_b = (uint8_t)(((cen / 10) << 4) | (cen % 10));
+                uint8_t yr_b = (uint8_t)(((yr / 10) << 4) | (yr % 10));
+                scs_build_ext(&out->frames[out->frame_count++], 0xD2, 0x00, 0x09, 0x06,
+                              hh_b, mm_b, ss_b, tz_scs);
+                scs_build_ext(&out->frames[out->frame_count++], 0xD2, 0x00, 0x09, 0x07,
+                              dd_b, wm_b, ce_b, yr_b);
+            }
+            out->handled_locally = true;
+            snprintf(out->local_event, sizeof(out->local_event),
+                     "*#13**#22*%02d*%02d*%02d*%03d*%02d*%02d*%02d*%04d##",
+                     h, m, s, tz, w, d, mo, y);
+            snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
+            return true;
+        }
+        return false;
+    }
+
+    if (in->type == OWN_TYPE_CMD) {
+        int what = 0;
+        if (!tr_parse_int_range(in->what, 0, 99, &what)) return false;
+        if (what == 29) {
+            out->handled_locally = true;
+            snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
+            snprintf(out->local_event, sizeof(out->local_event), "*13*29*##");
+            return true;
+        }
+        if (what == 35) {
             out->handled_locally = true;
             snprintf(out->local_reply, sizeof(out->local_reply), "%s", OWN_ACK);
             return true;
@@ -438,7 +525,7 @@ bool translate_who13_local(const own_frame_t *in, own_to_scs_result_t *out) {
         case 19: {
             long long up = (long long)time(NULL) - (long long)s_who13_boot_time;
             if (up < 0) up = 0;
-            int days = (int)(up / 86400) % 32;
+            int days = (int)(up / 86400);
             int hrs  = (int)((up % 86400) / 3600);
             int mins = (int)((up % 3600) / 60);
             int secs = (int)(up % 60);
@@ -525,17 +612,14 @@ bool translate_who0_who15(const own_frame_t *in, own_to_scs_result_t *out) {
         }
         uint8_t cmd = 0x14, arg = 0;
         int w_base = 0, w_sub = 0;
-        if (tr_parse_two_ints(in->what, '#', 40, 42, 1, 32, &w_base, &w_sub)) {
-            /* WHO_0.pdf + bt_luci 0x27880..0x27b25: 40#N -> 0x40+N, 41#N -> 0x60+N, 42#N (1..31) -> 0x20+N */
-            if (w_base == 42 && w_sub > 31) {
-                return false;
-            }
+        if (tr_parse_two_ints(in->what, '#', 40, 42, 1, 31, &w_base, &w_sub)) {
+            /* MH202 libplug_scenarios_tr: 40#N -> 0x40+N, 41#N -> 0x60+N, 42#N -> 0x20+N (1..31) */
             cmd = 0x1C;
             uint8_t base = (w_base == 40) ? 0x40 : (w_base == 41 ? 0x60 : 0x20);
             arg = (uint8_t)(base + (uint8_t)w_sub);
         } else {
             int what = 0;
-            if (!tr_parse_int_range(in->what, 1, 44, &what)) return false;
+            if (!tr_parse_int_range(in->what, 0, 44, &what)) return false;
             if (what == 40) {
                 cmd = 0x1C;
                 arg = 0x40;
@@ -551,7 +635,7 @@ bool translate_who0_who15(const own_frame_t *in, own_to_scs_result_t *out) {
             } else if (what == 44) {
                 cmd = 0x1C;
                 arg = 0xE0; /* Unlock scenarios central unit */
-            } else if (what >= 1 && what <= 32) {
+            } else if (what >= 0 && what <= 31) {
                 cmd = 0x14;
                 arg = (uint8_t)what;
             } else {
@@ -577,10 +661,15 @@ bool translate_who0_who15(const own_frame_t *in, own_to_scs_result_t *out) {
 
     int btn = 0, mode = 0;
     uint8_t cmd = 0x14, arg = 0;
-    if (tr_parse_two_ints(in->what, '#', 0, 31, 1, 3, &btn, &mode)) {
-        cmd = 0x10;
-        arg = (uint8_t)((mode << 5) | (btn & 0x1F));
-    } else if (tr_parse_int_range(in->what, 0, 31, &btn)) {
+    if (tr_parse_two_ints(in->what, '#', 0, 31, 1, 7, &btn, &mode)) {
+        if (mode <= 3) {
+            cmd = 0x10;
+            arg = (uint8_t)((mode << 5) | (btn & 0x1F));
+        } else {
+            cmd = 0x11;
+            arg = (uint8_t)(((mode - 3) << 5) | (btn & 0x1F));
+        }
+    } else if (tr_parse_int_range(in->what, 0, 255, &btn)) {
         cmd = 0x14;
         arg = (uint8_t)btn;
     } else {

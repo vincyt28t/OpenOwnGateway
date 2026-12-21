@@ -32,6 +32,7 @@ static const energy_dim_t k_energy_dims[] = {
 
 typedef struct {
     bool active;
+    uint8_t des1;
     uint8_t des2;
     uint8_t des3;
     uint8_t type; /* 1..4 */
@@ -72,6 +73,14 @@ static bool who18_parse_where(const char *where, uint8_t *des1_out, uint8_t *des
         int addr = 0x32F + n;
         *des2_out = (uint8_t)(addr & 0xFF);
         *des3_out = (uint8_t)(((addr >> 8) << 4) | 0x02);
+        return true;
+    }
+    if (where[0] == '9' && where[1] == '5' && where[2] != '\0') {
+        int n = 0;
+        if (!tr_parse_int_range(where + 2, 0, 15, &n)) return false;
+        *des1_out = 0xD5;
+        *des2_out = (uint8_t)n;
+        *des3_out = 0x02;
         return true;
     }
     int where_val = 0;
@@ -124,16 +133,15 @@ static bool who18_parse_where(const char *where, uint8_t *des1_out, uint8_t *des
         *des3_out = (uint8_t)(((addr >> 8) << 4) | 0x02);
         return true;
     }
-    *des2_out = (uint8_t)(where_val & 0xFF);
-    return true;
+    return false;
 }
 
-static void who18_autoupdate_set(uint8_t des2, uint8_t des3, int type, int interval_min) {
+static void who18_autoupdate_set(uint8_t des1, uint8_t des2, uint8_t des3, int type, int interval_min) {
     if (type < 1 || type > 4) return;
     int free_idx = -1;
     for (int i = 0; i < WHO18_MAX_AUTOUPDATE; ++i) {
         if (g_who18_au[i].active &&
-            g_who18_au[i].des2 == des2 && g_who18_au[i].des3 == des3 &&
+            g_who18_au[i].des1 == des1 && g_who18_au[i].des2 == des2 && g_who18_au[i].des3 == des3 &&
             g_who18_au[i].type == (uint8_t)type) {
             if (interval_min <= 0) {
                 g_who18_au[i].active = false;
@@ -150,6 +158,7 @@ static void who18_autoupdate_set(uint8_t des2, uint8_t des3, int type, int inter
     }
     if (interval_min > 0 && free_idx >= 0) {
         g_who18_au[free_idx].active = true;
+        g_who18_au[free_idx].des1 = des1;
         g_who18_au[free_idx].des2 = des2;
         g_who18_au[free_idx].des3 = des3;
         g_who18_au[free_idx].type = (uint8_t)type;
@@ -164,7 +173,7 @@ size_t who18_autoupdate_tick(long long now_sec, scs_frame_t *out_frames, size_t 
         if (!g_who18_au[i].active || g_who18_au[i].interval_min == 0) continue;
         long long period = (long long)g_who18_au[i].interval_min * 60LL;
         if (now_sec - g_who18_au[i].last_poll_sec >= period) {
-            scs_build_ext(&out_frames[count++], 0xD1, g_who18_au[i].des2, g_who18_au[i].des3,
+            scs_build_ext(&out_frames[count++], g_who18_au[i].des1, g_who18_au[i].des2, g_who18_au[i].des3,
                           0x33, 0x00, who18_au_opcode(g_who18_au[i].type), 0x00, 0x00);
             g_who18_au[i].last_poll_sec = now_sec;
         }
@@ -307,7 +316,7 @@ bool translate_who18(const own_frame_t *in, own_to_scs_result_t *out) {
             if (type < 1 || type > 4 || !tr_parse_int_range(in->values[0], 0, 255, &mins)) {
                 return false;
             }
-            who18_autoupdate_set(des2, des3, type, mins);
+            who18_autoupdate_set(des1, des2, des3, type, mins);
             scs_build_ext(&out->frames[out->frame_count++], des1, des2, des3, 0x32,
                           0x00, 0x02, who18_au_opcode(type), (uint8_t)mins);
             return true;
@@ -327,7 +336,7 @@ bool translate_who18(const own_frame_t *in, own_to_scs_result_t *out) {
             if (in->val_count != 1) return false;
             int val = 0;
             if (!tr_parse_int_range(in->values[0], 0, 65535, &val)) return false;
-            if (in->dim == 212 && val > 180) return false;
+            if (in->dim == 212 && (val < 1 || val > 180)) return false;
             if (in->dim == 213 && val > 10) return false;
             if (in->dim == 214 && (val < 10 || val > 180)) return false;
             if (in->dim == 517) {
@@ -529,10 +538,10 @@ static bool parse_who22_where(const char *where, uint8_t *tp_out, uint8_t *mp_ou
         return true;
     }
     if (tr_parse_two_ints(where, '#', 0, 5, 0, 99, &a, &b)) {
-        if (a == 1 && b == 1) { *tp_out = 0x09; *mp_out = 0x00; *r_out = 0x00; return true; }
+        if (a == 1 && b == 1) { *tp_out = 0x09; *mp_out = 0xF0; *r_out = 0x00; return true; }
         if (a == 2) { *tp_out = 0x09; *mp_out = (uint8_t)b; *r_out = 0x0F; return true; }
         if (a == 4) { *tp_out = 0x0A; *mp_out = (uint8_t)b; *r_out = 0x01; return true; }
-        if ((a == 0 || a == 5) && (b == 0 || b == 1)) { *tp_out = 0x0B; *mp_out = 0x00; *r_out = 0x00; return true; }
+        if ((a == 0 || a == 5) && b == 1) { *tp_out = 0x0B; *mp_out = 0xF0; *r_out = 0x00; return true; }
     }
     if (tr_parse_three_ints(where, '#', 0, 5, 0, 99, 0, 15, &a, &b, &c)) {
         if (a == 3) { *tp_out = 0x09; *mp_out = (uint8_t)b; *r_out = (uint8_t)c; return true; }
@@ -546,7 +555,11 @@ static bool parse_who22_where(const char *where, uint8_t *tp_out, uint8_t *mp_ou
         return true;
     }
     int num = 0;
-    if (tr_parse_int_range(where, 0, 255, &num)) {
+    if (strcmp(where, "0") == 0) {
+        *tp_out = 0x0B; *mp_out = 0x00; *r_out = 0x00;
+        return true;
+    }
+    if (tr_parse_int_range(where, 1, 255, &num)) {
         *tp_out = 0x0A; *mp_out = (uint8_t)num; *r_out = 0x02;
         return true;
     }
@@ -611,7 +624,7 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
     if (!parse_who22_where(in->where, &tp, &mp, &r)) {
         return false;
     }
-    uint8_t d1 = (uint8_t)(0xD0 | ((tp == 0x0B) ? 0x02 : 0x05));
+    uint8_t d1 = (uint8_t)((tp == 0x0B) ? 0xD2 : ((tp == 0x09) ? 0xD1 : 0xD5));
     uint8_t lr = (uint8_t)(0x80 | (r & 0x0F));
 
     if (in->type == OWN_TYPE_STATUS_REQ) {
@@ -627,8 +640,10 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
             case 5:  scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x05), mp, lr, 0x8F); return true;
             case 6:  scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x05), mp, lr, 0xA3); return true;
             case 7:  scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x05), mp, lr, 0xE0); return true;
+            case 8:  scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x0F), mp, lr, 0x00); return true;
             case 11: scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x05), mp, lr, 0xC3); return true;
             case 12: scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x05), mp, lr, 0x9F); return true;
+            case 13: scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x33, 0x03, 0x00, 0x00, 0x00); return true;
             case 17: scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x33, 0x08, 0x00, 0x00, 0x00); return true;
             case 18:
             case 19:
@@ -670,7 +685,7 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
             int code = ((freq - 87000) * 4) / 50 + 0x1B30;
             if (code < 0) code = 0;
             scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x32, 0x02,
-                          0x0F, (uint8_t)(code >> 8), (uint8_t)(code & 0xFF));
+                          (uint8_t)(((mod - 1) << 4) | 0x0F), (uint8_t)(code >> 8), (uint8_t)(code & 0xFF));
             return true;
         }
         if (in->dim == 11 && in->val_count == 3) {
@@ -681,7 +696,7 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
             int code = ((freq - 87000) * 4) / 50 + 0x1B30;
             if (code < 0) code = 0;
             scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x32, 0x02,
-                          (uint8_t)(st - 1), (uint8_t)(code >> 8), (uint8_t)(code & 0xFF));
+                          (uint8_t)(((mod - 1) << 4) | (st - 1)), (uint8_t)(code >> 8), (uint8_t)(code & 0xFF));
             return true;
         }
         if (in->dim == 12 && in->val_count == 2) {
@@ -747,6 +762,74 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
     }
     int sub = (wpc >= 1) ? wparams[0] : 1;
 
+    if (what == 18) {
+        if (wpc != 1 || sub < 1 || sub > 4) return false;
+        scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x04), mp, lr,
+                      (uint8_t)(0xFB + sub));
+        return true;
+    }
+    if (what == 19 || what == 20) {
+        if (wpc != 1 || sub < 1 || sub > 11) return false;
+        uint8_t src_b = (uint8_t)(sound_source_arg((sub == 11) ? 10 : sub) & 0x0F);
+        scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x07), mp, lr,
+                      (uint8_t)(((what == 19) ? 0x10 : 0x00) | src_b));
+        return true;
+    }
+    if (what == 21 || what == 22 || what == 23) {
+        if (wpc == 2) {
+            if (wparams[0] < 1 || wparams[0] > 11 || wparams[1] < 0 || wparams[1] > 15) return false;
+            uint8_t src_b = (uint8_t)(sound_source_arg((wparams[0] == 11) ? 10 : wparams[0]) & 0x0F);
+            uint8_t dlo = (what == 21) ? 0x08 : (what == 22 ? 0x09 : 0x0A);
+            scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | dlo), mp, lr,
+                          (uint8_t)((wparams[1] << 4) | src_b));
+            return true;
+        }
+        if (what != 22) return false;
+    }
+    if (what == 24 || what == 25) {
+        if (wpc != 1 || sub < 1 || sub > 27) return false;
+        bool pressed = (what == 24);
+        uint8_t arg_b = (sub <= 14)
+                            ? (uint8_t)((pressed ? 0x80 : 0x00) | (sub - 1))
+                            : (uint8_t)((pressed ? 0x90 : 0x10) | (sub - 15));
+        scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x0B), mp, lr, arg_b);
+        return true;
+    }
+    if (what >= 26 && what <= 29) {
+        scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x0F), mp, lr,
+                      (uint8_t)(0x10 | (what - 26)));
+        return true;
+    }
+    if (what == 30) {
+        if (wpc != 1 || sub < 0 || sub > 15) return false;
+        scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x0F), mp, lr,
+                      (uint8_t)(0x20 | sub));
+        return true;
+    }
+    if (what == 44 || what == 45) {
+        if (wpc != 2 || wparams[0] < 1 || wparams[0] > 8 || wparams[1] < 1 || wparams[1] > 63) return false;
+        int band = wparams[0] - 1;
+        uint8_t reg = (uint8_t)(0x09 + (band / 3));
+        uint8_t v = (uint8_t)((wparams[1] & 0x3F) | ((what == 45) ? 0x80 : 0x40));
+        uint8_t b0 = (band % 3 == 0) ? v : 0xC0;
+        uint8_t b1 = (band % 3 == 1) ? v : 0xC0;
+        uint8_t b2 = (band % 3 == 2) ? v : 0xC0;
+        scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x32, reg, b0, b1, b2);
+        return true;
+    }
+    if (what >= 46 && what <= 49) {
+        if (wpc != 1 || sub < 1 || sub > 63) return false;
+        scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x32, 0x0C,
+                      (uint8_t)(0x35 + (what - 46)), (uint8_t)sub, 0x00);
+        return true;
+    }
+    if (what >= 50 && what <= 53) {
+        if (wpc != 1 || sub < 1 || sub > 63) return false;
+        uint8_t b0 = (what == 50 || what == 51) ? (uint8_t)sub : 0xC0;
+        uint8_t b1 = (what == 52 || what == 53) ? (uint8_t)sub : 0xC0;
+        scs_build_ext(&out->frames[out->frame_count++], d1, mp, lr, 0x32, 0x0D, b0, b1, 0xC0);
+        return true;
+    }
     if (what == 33) {
         if (wpc != 1 || sub < 0 || sub > 15) return false;
         scs_build_std(&out->frames[out->frame_count++], (uint8_t)((tp << 4) | 0x03), mp, lr,
@@ -834,64 +917,112 @@ bool translate_who22(const own_frame_t *in, own_to_scs_result_t *out) {
     return true;
 }
 
+static void who25_emit(own_to_scs_result_t *out, bool has_bus, uint8_t bus,
+                       uint8_t des, uint8_t loc, uint8_t cmd, uint8_t arg) {
+    if (has_bus) {
+        scs_build_ext(&out->frames[out->frame_count++], 0xEC, bus, 0x00, 0x00, des, loc, cmd, arg);
+    } else {
+        scs_build_std(&out->frames[out->frame_count++], des, loc, cmd, arg);
+    }
+}
+
+static uint8_t who25_dry_addr(int xx) {
+    if (xx < 99) {
+        return (uint8_t)(((xx / 10) << 4) | (xx % 10));
+    }
+    return (uint8_t)(xx + 0x36);
+}
+
 bool translate_who25(const own_frame_t *in, own_to_scs_result_t *out) {
-    if (in->type != OWN_TYPE_CMD) {
+    if (in->type != OWN_TYPE_CMD && in->type != OWN_TYPE_STATUS_REQ) {
         return false;
+    }
+
+    char base_where[64];
+    uint8_t bus = 0;
+    bool has_bus = false;
+    const char *bus_tag = strstr(in->where, "#4#");
+    if (bus_tag) {
+        size_t blen = (size_t)(bus_tag - in->where);
+        int bus_i = 0;
+        if (blen == 0 || blen >= sizeof(base_where) ||
+            !tr_parse_int_range(bus_tag + 3, 1, 15, &bus_i)) {
+            return false;
+        }
+        memcpy(base_where, in->where, blen);
+        base_where[blen] = '\0';
+        bus = (uint8_t)bus_i;
+        has_bus = true;
+    } else {
+        if (strlen(in->where) >= sizeof(base_where)) return false;
+        memcpy(base_where, in->where, strlen(in->where) + 1);
     }
 
     uint8_t des = 0xB1, loc = 0;
     bool is_cen_plus = false;
-    bool cen_plus_hi = false;
-    if (in->where[0] == '1' && in->where[1] != '\0') {
+    bool is_dry = false;
+    int cen_obj = 0;
+    if (base_where[0] == '1' && base_where[1] != '\0') {
         int obj = 0;
-        if (!tr_parse_int_range(in->where + 1, 0, 255, &obj)) return false;
+        if (!tr_parse_int_range(base_where + 1, 0, 255, &obj)) return false;
         des = 0xB1;
         loc = (uint8_t)obj;
-    } else if (in->where[0] == '2' && in->where[1] != '\0') {
+    } else if (base_where[0] == '2' && base_where[1] != '\0') {
         int obj = 0;
-        if (!tr_parse_int_range(in->where + 1, 0, 511, &obj)) return false;
+        if (!tr_parse_int_range(base_where + 1, 0, 2047, &obj)) return false;
         des = 0xB2;
-        if (obj >= 256) {
-            loc = (uint8_t)(obj - 256);
-            cen_plus_hi = true;
-        } else {
-            loc = (uint8_t)obj;
-        }
+        loc = (uint8_t)(obj & 0xFF);
+        cen_obj = obj;
         is_cen_plus = true;
+    } else if (base_where[0] == '3' && base_where[1] != '\0') {
+        int xx = 0;
+        if (!tr_parse_int_range(base_where + 1, 0, 199, &xx)) return false;
+        des = 0xB4;
+        loc = who25_dry_addr(xx);
+        is_dry = true;
     } else {
         int w = 0;
-        if (!tr_parse_int_range(in->where, 0, 255, &w)) return false;
+        if (!tr_parse_int_range(base_where, 0, 255, &w)) return false;
         des = 0xB1;
         loc = (uint8_t)w;
     }
 
+    if (in->type == OWN_TYPE_STATUS_REQ) {
+        if (!is_dry) return false;
+        who25_emit(out, has_bus, bus, 0xB4, 0x00, 0x90, loc);
+        return true;
+    }
+
     int what = 0, btn = 0, step = 1;
-    if (tr_parse_three_ints(in->what, '#', 11, 28, 0, 15, 1, 16, &what, &btn, &step)) {
-        if (!is_cen_plus && (what == 13 || what == 14)) {
+    if (tr_parse_three_ints(in->what, '#', 11, 28, 0, 3, 1, 8, &what, &btn, &step)) {
+        if (!is_cen_plus && !is_dry && (what == 13 || what == 14)) {
             uint8_t cmd = (what == 13) ? 0x95 : 0x96;
-            scs_build_std(&out->frames[out->frame_count++], des, loc, cmd,
-                          (uint8_t)(((step - 1) << 4) | (btn & 0x0F)));
+            who25_emit(out, has_bus, bus, des, loc, cmd,
+                       (uint8_t)(((step - 1) << 4) | (btn & 0x0F)));
             return true;
         }
         return false;
     }
-    if (tr_parse_two_ints(in->what, '#', 11, 28, 0, 31, &what, &btn)) {
-        if (!is_cen_plus && what >= 11 && what <= 15) {
-            uint8_t cmd = (uint8_t)(0x93 + (what - 11));
-            scs_build_std(&out->frames[out->frame_count++], des, loc, cmd, (uint8_t)btn);
+    if (tr_parse_two_ints(in->what, '#', 11, 32, 0, 255, &what, &btn)) {
+        if (is_dry && (what == 31 || what == 32) && (btn == 0 || btn == 1)) {
+            who25_emit(out, has_bus, bus, 0xB4, loc, (uint8_t)(0x91 + btn), (uint8_t)(what - 31));
             return true;
         }
-        if (is_cen_plus && what >= 21 && what <= 28) {
+        if (!is_cen_plus && !is_dry && what == 11 && btn >= 0 && btn <= 255) {
+            who25_emit(out, has_bus, bus, des, loc, 0x93, (uint8_t)btn);
+            return true;
+        }
+        if (is_cen_plus && what >= 21 && what <= 28 && btn >= 0 && btn <= 31) {
             uint8_t cmd = (uint8_t)(0x90 + (what - 21));
-            uint8_t arg = (uint8_t)(btn | (cen_plus_hi ? 0x20 : 0x00));
-            scs_build_std(&out->frames[out->frame_count++], des, loc, cmd, arg);
+            uint8_t arg = (uint8_t)((btn & 0x1F) | ((cen_obj & 0x700) >> 3));
+            who25_emit(out, has_bus, bus, des, loc, cmd, arg);
             return true;
         }
         return false;
     }
-    if (!is_cen_plus && tr_parse_int_range(in->what, 11, 15, &what)) {
+    if (!is_cen_plus && !is_dry && tr_parse_int_range(in->what, 11, 15, &what)) {
         uint8_t cmd = (uint8_t)(0x93 + (what - 11));
-        scs_build_std(&out->frames[out->frame_count++], des, loc, cmd, 0x00);
+        who25_emit(out, has_bus, bus, des, loc, cmd, 0x00);
         return true;
     }
     return false;

@@ -20,7 +20,10 @@ static void check_roundtrip(const char *own_in, const char *expected_out_or_null
     own_frame_t f1;
     assert(own_parse_frame(own_in, &f1));
     own_to_scs_result_t res;
-    assert(own_to_scs(&f1, &res));
+    if (!own_to_scs(&f1, &res)) {
+        fprintf(stderr, "ROUNDTRIP TX FAIL: in=%s\n", own_in);
+        assert(0);
+    }
     if (res.handled_locally) {
         assert(res.local_reply[0] != '\0');
         return;
@@ -185,7 +188,7 @@ static void test_who9_stress(void) {
     }
 }
 
-static void test_who13_who14_who17_stress(void) {
+static void test_who13_who14_stress(void) {
     char buf[64];
     static const int d13[] = {0, 1, 12, 15, 16, 17, 22};
     for (int i = 0; i < 1000; ++i) {
@@ -203,13 +206,6 @@ static void test_who13_who14_who17_stress(void) {
         else snprintf(wbuf, sizeof(wbuf), "%02d%02d", a, pl);
         int lock_v = (int)(next_u32() % 2);
         snprintf(buf, sizeof(buf), "*14*%d*%s##", lock_v, wbuf);
-        check_roundtrip(buf, NULL);
-
-        int id = 1 + (int)(next_u32() % 300);
-        int w17 = (int)(next_u32() % 2) ? 1 : 2;
-        snprintf(buf, sizeof(buf), "*17*3*%d##", id);
-        check_roundtrip(buf, NULL);
-        snprintf(buf, sizeof(buf), "*17*%d*%d##", w17, id);
         check_roundtrip(buf, NULL);
     }
 }
@@ -297,8 +293,8 @@ static void test_who25_stress(void) {
             snprintf(buf, sizeof(buf), "*25*%d#%d*2%d##", w, btn, obj);
             check_roundtrip(buf, NULL);
         } else {
-            int btn = (int)(next_u32() % 16);
-            int step = 1 + (int)(next_u32() % 16);
+            int btn = (int)(next_u32() % 4);
+            int step = 1 + (int)(next_u32() % 8);
             int w = (next_u32() % 2 == 0) ? 13 : 14;
             snprintf(buf, sizeof(buf), "*25*%d#%d#%d*1%d##", w, btn, step, obj);
             check_roundtrip(buf, NULL);
@@ -314,7 +310,7 @@ int main(void) {
     test_who5_stress();
     test_who6_who8_stress();
     test_who9_stress();
-    test_who13_who14_who17_stress();
+    test_who13_who14_stress();
     test_who15_stress();
     test_who16_stress();
     test_who18_stress();

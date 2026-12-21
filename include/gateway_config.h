@@ -164,6 +164,13 @@ typedef struct {
     char ref_gateway_host[64];
     uint16_t ref_gateway_port;
     char ref_gateway_password[64];
+    bool deep_log_enabled;
+    char deep_log_path[260];
+    char deep_log_ht_path[260];
+    char deep_log_whos[128];
+    char deep_log_exclude_whos[128];
+    bool deep_log_include_btgw;
+    bool deep_log_include_ht;
     web_gui_config_t web_gui;
     ha_config_t ha;
     ht_config_t ht;
