@@ -1,3 +1,12 @@
+## 1.0.4
+
+### Videocitofonia (`WHO=6/8`), SQLite Archive, MQTT Discovery & Standalone Actuators
+- **WHO=6/8 Protocol Fixes:** Full 12-bit `0..4095` addressing (removed `- 4000` bug), `(cmd & 0xF0) == 0x60` matching, `0xB5` (`0x88/0x08/0x0C/0x98/0xB8`), `0xB0/0x91/0x9E/0xB2/0xB3/0xB4`, camera cycling (`0x98 A7/A3`, `0x9E`, `0x95`), `100 ms` retry dedup, `0x98+0xA0` absorption, and `0xB0+0x91` call pairing (`*8*1#<caller>*<callee>##`).
+- **Modular Intercom Service & SQLite DB:** Extracted `vct_service.c/.h` from `hometouch_server.c` and added `vct_db.c/.h` (WAL mode, default 15-year retention `5475` days, indexed filters & pagination).
+- **Standalone `WHO=6` Actuators:** Added `kind: actuator` with `cmd_mode: lock` (`*6*10/*6*23`) or `aux` (`*6*12/*6*11`), and fixed `Active` address decoding.
+- **MQTT 3.1.1 & HA Discovery:** Zero-dependency `mqtt_client.c/.h` auto-creating persistent HA entities (`Last Event`, unit `binary_sensor`, lock/actuator `binary_sensor` + native `button`).
+- **Web GUI & Build:** Live WebSocket refresh (`vct_update`) on the new **Intercom** tab, archive filters/pagination, **MQTT Discovery** editor in **Full Configuration**, and `libsqlite3` in `Makefile` / `ha_addon/Dockerfile`.
+
 ## 1.0.3
 
 ### MH202 + F461 Cross-Audit, WHO 3 & WHO 16, F521 Live Fix & Deep Frame Logging

@@ -301,3 +301,37 @@ In your OpenWebNet client (e.g., Home Assistant `myhome` / `openwebnet` integrat
 - **Gateway model:** select **Generic OpenWebNet Gateway** (if asked).
 
 > **Note on the `WHEN` field:** The optional OpenWebNet `WHEN` field (`*WHO*WHAT*WHERE*WHEN##`) is **not implemented**.
+
+---
+
+## 9. Intercom / Videocitofonia (`vct:`), SQLite Archive & MQTT Discovery (`mqtt:`)
+
+Added in **v1.0.4**, the optional `vct:` module tracks SCS `WHO=6/8` video door entry **signaling and actuators** (calls, intercom between internal units, lock openings, camera cycling, and standalone `WHO=6` relays — *no A/V media stream*).
+
+### Why MQTT (Mosquitto Broker) Is Used
+- Home Assistant's REST API (`/api/states/<entity_id>`) only creates **temporary** entities: they have no `unique_id`, cannot be assigned to an Area, disappear on HA restart until re-pushed, and cannot expose native action buttons.
+- **MQTT Discovery** (via the official **Mosquitto broker** add-on) lets OpenOwnGateway **automatically register permanent entities** in Home Assistant's Entity Registry under the *OpenOwnGateway Intercom* device:
+  - `sensor`: **Last Event** (human-readable string + JSON attributes),
+  - `binary_sensor`: activity state for every configured unit (`PE`/`PI`),
+  - `binary_sensor` + native **`button`** (*Open Lock* / *Trigger*): for every unit with `has_lock: true` or `kind: actuator`.
+- *Note:* `WHO=1/2/4` lighting, shutters, and climate are intentionally **not** exported via MQTT Discovery, so you can continue using dedicated OpenWebNet integrations (e.g. `anotherjulien/MyHome`).
+
+### 9.1 `mqtt:` Section
+- `enabled` (`bool`, default `false`): enables the zero-dependency MQTT 3.1.1 client.
+- `host` (`string`), `port` (`int`, default `1883`): broker address (on HA with Mosquitto add-on, use `core-mosquitto`).
+- `username`, `password`: optional broker credentials.
+- `client_id` (default `"openowngateway"`), `topic_prefix` (default `"openowngateway"`), `discovery_prefix` (default `"homeassistant"`).
+
+### 9.2 `vct:` Section
+- `enabled` (`bool`, default `false`): enables Intercom tracking, SQLite DB, and `/api/vct*`.
+- `max_events` (`int`, `16..1000`, default `200`): default page size in the Web GUI **Intercom** tab.
+- `retention_days` (`int`, default `5475` = 15 years, `0` = unlimited): automatic SQLite retention on startup.
+- `db_path` (`string`, optional): SQLite database path (defaults to `<config_dir>/intercom_events.db`).
+- `ha_last_event_entity` (`string`, optional): REST fallback/override entity for the last event string.
+- `units[]`:
+  - `address` (`0..4095`): 12-bit SCS address (`0..3999` internal `PI`, `4000..4095` external `PE`, or any standalone `WHO=6` actuator address).
+  - `name`: display label.
+  - `kind`: `"pe"` | `"pi"` | `"actuator"`.
+  - `cmd_mode`: `"lock"` (`*6*10/*6*23`, default) | `"aux"` (`*6*12/*6*11`).
+  - `has_lock` (`bool`): enables lock/trigger button for `pe`/`pi` units (always enabled for `actuator`).
+  - `ha_entity`, `ha_lock_entity`: optional REST fallback/override entities.

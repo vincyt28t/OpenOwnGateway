@@ -1,6 +1,6 @@
 name: "OpenOwnGateway"
 description: "Clean-room OpenWebNet <-> SCSGate gateway, HomeTouch 3488 bridge & Web GUI Studio"
-version: "1.0.3"
+version: "1.0.4"
 slug: "openowngateway"
 url: "https://github.com/vincyt28t/OpenOwnGateway"
 image: "ghcr.io/vincyt28t/openowngateway"

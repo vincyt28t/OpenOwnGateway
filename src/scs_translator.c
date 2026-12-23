@@ -939,6 +939,68 @@ static bool who16_rds_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
     return true;
 }
 
+static bool who6_8_try_handle(scs_tx_ctx_t *ctx, const scs_frame_t *in,
+                              char *out_own, size_t out_cap) {
+    if (!ctx || !in || in->len != SCS_STD_LEN || (in->bytes[3] & 0xF0) != 0x60) {
+        return false;
+    }
+    uint8_t des = in->bytes[1];
+    uint8_t loc = in->bytes[2];
+    uint8_t cmd = in->bytes[3];
+    uint8_t arg = in->bytes[4];
+    uint16_t addr12 = (uint16_t)((((uint16_t)(cmd & 0x0Fu)) << 8) | loc);
+    int64_t now = ctx_now_ms();
+
+    /* Ignore rapid duplicate bus retransmissions within 100 ms (e.g. 96 A4 x3, B4 x2) */
+    if (ctx->who6_8.has_last_frame &&
+        (now - ctx->who6_8.last_ts_ms) <= 100LL &&
+        ctx->who6_8.last_des == des &&
+        ctx->who6_8.last_loc == loc &&
+        ctx->who6_8.last_cmd == cmd &&
+        ctx->who6_8.last_arg == arg) {
+        out_own[0] = '\0';
+        return true;
+    }
+    ctx->who6_8.has_last_frame = true;
+    ctx->who6_8.last_des = des;
+    ctx->who6_8.last_loc = loc;
+    ctx->who6_8.last_cmd = cmd;
+    ctx->who6_8.last_arg = arg;
+    ctx->who6_8.last_ts_ms = now;
+
+    /* Pair 0x98 (autoswitching / camera sliding) with immediately following 0xA0 selector frame */
+    if (des == 0x98 && (arg == 0xA4 || arg == 0xA0 || arg == 0xA7 || arg == 0xA3)) {
+        ctx->who6_8.has_98 = true;
+        ctx->who6_8.last_98_addr12 = addr12;
+        ctx->who6_8.last_98_ts_ms = now;
+        return false; /* Let scs_to_own emit *6*1|0|31|32*<addr12>## */
+    }
+    if (des == 0xA0 && ctx->who6_8.has_98 &&
+        ctx->who6_8.last_98_addr12 == addr12 &&
+        (now - ctx->who6_8.last_98_ts_ms) <= 500LL) {
+        ctx->who6_8.has_98 = false;
+        out_own[0] = '\0';
+        return true;
+    }
+
+    /* Pair 0xB0 (session announce / caller) with following 0x91 (channel seize / callee) */
+    if (des == 0xB0) {
+        ctx->who6_8.has_b0 = true;
+        ctx->who6_8.b0_addr12 = addr12;
+        ctx->who6_8.b0_arg = arg;
+        ctx->who6_8.b0_ts_ms = now;
+        out_own[0] = '\0';
+        return true;
+    }
+    if (des == 0x91 && ctx->who6_8.has_b0 && (now - ctx->who6_8.b0_ts_ms) <= 2000LL) {
+        snprintf(out_own, out_cap, "*8*1#%u*%u##",
+                 (unsigned)ctx->who6_8.b0_addr12, (unsigned)addr12);
+        ctx->who6_8.has_b0 = false;
+        return true;
+    }
+    return false;
+}
+
 bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, size_t out_cap) {
     if (who3_f521_try_handle(ctx, in, out_own, out_cap)) {
         return true;
@@ -950,6 +1012,9 @@ bool scs_to_own_ctx(scs_tx_ctx_t *ctx, const scs_frame_t *in, char *out_own, siz
         return true;
     }
     if (who16_rds_try_handle(ctx, in, out_own, out_cap)) {
+        return true;
+    }
+    if (who6_8_try_handle(ctx, in, out_own, out_cap)) {
         return true;
     }
     if (ctx && in && in->len == SCS_EXT_LEN &&

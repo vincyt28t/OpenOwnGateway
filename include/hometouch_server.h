@@ -34,6 +34,11 @@ bool hometouch_web_control_device(const char *id, const char *action, double val
 bool hometouch_web_control_alarm(const char *kind, const char *id, const char *action);
 char *hometouch_ha_fetch_states_json(void);
 
+/* Pushes an entity state update to Home Assistant REST API (/api/states/<entity_id>). */
+void hometouch_ha_push_state(const char *entity_id, const char *state,
+                             const char *friendly_name, const char *detail,
+                             int src_addr, int dst_addr, int64_t ts_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,6 +1,8 @@
 #include "own_server.h"
 #include "gateway_config.h"
 #include "hometouch_server.h"
+#include "mqtt_client.h"
+#include "vct_service.h"
 #include "web_gui.h"
 #include "win_launcher.h"
 #include "scsgate.h"
@@ -263,6 +265,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    vct_service_init(&cfg);
+    vct_service_set_change_cb(web_gui_notify_vct);
+    vct_service_set_ha_rest_cb(hometouch_ha_push_state);
+    if (cfg.mqtt.enabled) {
+        mqtt_client_start(&cfg, vct_service_publish_mqtt_discovery, vct_service_on_mqtt_message);
+    }
+
     own_server_set_verbose(verbose);
     own_server_set_max_clients(cfg.max_clients);
     {
@@ -334,6 +343,8 @@ int main(int argc, char **argv) {
     (void)gui_opts;
 #endif
     int rc = own_server_run(bind_ip, port, password, dev);
+    mqtt_client_stop();
+    vct_service_shutdown();
     web_gui_stop();
     hometouch_server_stop();
     scsgate_close(dev);

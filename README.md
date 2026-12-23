@@ -17,7 +17,7 @@ It supports a broad range of SCS `WHO` categories, with implementation and hardw
 ---
 ---
 
-> ### ⚠️ Project Status (v1.0.3)
+> ### ⚠️ Project Status (v1.0.4)
 > The codebase is actively evolving and **not all `WHO` categories or physical SCS devices have been tested on real hardware**, as not every actuator or control unit on the market is available for testing. Bugs or incompatibilities on specific devices may still occur.
 >
 > 📖 **Documentation (Setup & Every Parameter):** **[English (EN)](docs/DOCUMENTATION_EN.md)** | **[Italiano (IT)](docs/DOCUMENTATION_IT.md)**
@@ -97,21 +97,20 @@ The `OWN ↔ SCS` translators in `src/translators/` were built in *clean-room* s
 | **`3`** | Load Management (`0..3`, `#1..#8`, `*#3*10*0..4##`) | `MH202` | Unit + Stress + PTY TX | ⚪ **Unconfirmed on real hardware** |
 | **`4`** | Thermoregulation (`#0`, `#Z`, `001..899`, setpoint, `DIM 0..32`, Split/Holiday) | `F461` | Unit + Stress + PTY + F461 VM | 🟡 **Partial** (basic read/setpoint; Split/Holiday/slave unconfirmed) |
 | **`5`** | SCS Burglar Alarm (`0xB4`, zones `#0..#99`, `WHAT 0..31`) | `MH202` | Unit + Stress + `MH202` (`61` frames) | ⚪ **Unconfirmed on real hardware** (no physical SCS alarm central) |
-| **`6`** | Video Door Entry Actuators/Status (SCS bus only, no A/V) | `MH202` | Unit + Stress | ⚪ **Unconfirmed on real hardware** |
-| **`8`** | Video Door Entry Calls (`*8*1#...##`) | `MH202` | Unit + Stress | ⚪ **Unconfirmed on real hardware** |
+| **`6`** | Video Door Entry Actuators/Status (12-bit `0..4095`, SCS bus only, no A/V) | `MH202` + `3488`/`C300X` | Unit + Stress + `who6_8_ctx_t` | 🟢 **Tested on real bus** (live `351200ST`/`351100ST`/`344672`/`HT7` + lock/camera/aux) |
+| **`8`** | Video Door Entry Calls (12-bit `0..4095`, `*8*1#<caller>*<callee>##`) | `MH202` + `3488`/`C300X` | Unit + Stress + `who6_8_ctx_t` | 🟢 **Tested on real bus** (PE→PI calls, PI↔PI intercom, `B0+91` pairing, `100 ms` dedup) |
 | **`9`** | Auxiliaries (`0..10` on `B0 00 9A/9B/9C`) | `F461` | Unit + Stress + PTY | ⚪ **Unconfirmed on real hardware** |
 | **`13`** | Gateway Management (Host OS + profile `250` / `2.0.11`) | `F461` | Unit + F461 VM | 🟢 **Tested** (MyHomeSuite + OWN clients) |
 | **`14`** | Actuator Lock/Unlock (`*14*0/1*W##`) | `F461` | Unit + Stress | ⚪ **Unconfirmed on real hardware** |
 | **`15`** | CEN (`0..31`, `#1..#3`, 2/4-digit `AAPP`, `#4#bus`) | `F461` | Unit + Stress + PTY + F461 VM | 🟡 **Partial** |
 | **`16`** | Sound Diffusion L2/L3 | `MH202` | Unit + Stress | ⚪ **Unconfirmed on real hardware** |
-| **`17`** | Local Scenarios / Tasks (`1..300`, local stateful engine) | `MH202` | Unit + Stress | ⚪ **Unconfirmed on real hardware** |
 | **`18`** | Energy Management (`5N`, `70..79`, `91xx`, `DIM 11..1200`) | `F461` | Unit + Stress + PTY TX + F461 VM | 🟡 **Partial** (basic measurements; advanced sub-functions unconfirmed) |
 | **`22`** | Multimedia / Sound Diffusion | `F461` + `MHS1` | Unit + Stress + PTY TX + F461 VM | ⚪ **Unconfirmed on real hardware** |
 | **`25`** | CEN+ / Scenario Plus (`1x`, `2x`) | `F461` | Unit + Stress + PTY TX + F461 VM | ⚪ **Unconfirmed on real hardware** |
 | **`98/99`** | `*98*2##` Authentication & Sessions | `F461` | Unit + TCP HMAC + PTY E2E | 🟢 **Tested on real clients** (MyHomeSuite, HA, OWN clients) |
 | **`10xx`** | Config & Diagnostics (`1000,1001,1004,1005,1008,1013,1018,1022,1027`) | `F461` + `MH202` | Unit + Stress + PTY TX + `MH202` `libdiag` | 🟡 **Partial** (`1001`/`1013` with MyHomeSuite; other `10xx` unconfirmed) |
 
-*Out of scope:* `WHO 7, 10, 11, 12, 19, 23, 24, 26, 27` and time parameter `WHEN`. Full details in [`docs/MATRICE_COMPLETEZZA_WHO.md`](docs/MATRICE_COMPLETEZZA_WHO.md).
+*Out of scope:* `WHO 7, 10, 11, 12, 17, 19, 23, 24, 26, 27` and time parameter `WHEN`. Full details in [`docs/MATRICE_COMPLETEZZA_WHO.md`](docs/MATRICE_COMPLETEZZA_WHO.md).
 
 ---
 
@@ -132,6 +131,8 @@ Copy [`examples/gateway.example.yaml`](examples/gateway.example.yaml) to `config
 | `max_clients` | `16` | Maximum simultaneous OpenWebNet TCP clients. |
 | `unknown_log` | `false` | Log unrecognized frames/commands to file. |
 | `unknown_log_path` | `""` | Log file path for `unknown_log`. |
+| `deep_log` | `false` | Log raw OWN/SCS/HomeTouch frames to separate deep log files. |
+| `deep_log_path` / `deep_log_ht_path` | `""` | Optional custom paths for `deep_frames.log` / `deep_hometouch.log`. |
 
 ### `web_gui`
 | Field | Default | Description |
@@ -165,6 +166,25 @@ Copy [`examples/gateway.example.yaml`](examples/gateway.example.yaml) to `config
 | `scenes` | `[]` | Scenarios: `id`, `name`, `address`, `own_cmd`, `ha_entity`. |
 | `alarm` | `{}` | HA alarm bridge: `enabled`, `pin`, `central_unit`, `partitions`, `sensors` (see [`examples/gateway.example.yaml`](examples/gateway.example.yaml)). |
 
+### `mqtt` *(optional — v1.0.4 HA Discovery)*
+| Field | Default | Description |
+| :--- | :--- | :--- |
+| `enabled` | `false` | Enable built-in zero-dependency MQTT 3.1.1 client for persistent HA entities. |
+| `host` / `port` | `""` / `1883` | Broker host and port (e.g. `"core-mosquitto"` on Home Assistant). |
+| `username` / `password` | `""` | Optional MQTT broker credentials. |
+| `client_id` | `"openowngateway"` | MQTT client identifier. |
+| `topic_prefix` / `discovery_prefix` | `"openowngateway"` / `"homeassistant"` | Base state/command topic and HA Discovery prefix. |
+
+### `vct` *(optional — v1.0.4 Intercom / Videocitofonia)*
+| Field | Default | Description |
+| :--- | :--- | :--- |
+| `enabled` | `false` | Enable Intercom (`WHO=6/8`) tracking, SQLite archive, and live Web GUI tab. |
+| `max_events` | `200` | Default page size in Web GUI (`16..1000`). |
+| `retention_days` | `5475` | SQLite event retention in days (`5475` = 15 years, `0` = unlimited). |
+| `db_path` | `""` | SQLite WAL database path (default: `<config_dir>/intercom_events.db`). |
+| `ha_last_event_entity` | `""` | Optional REST fallback/override entity for the last event string. |
+| `units` | `[]` | Units & standalone actuators: `address` (`0..4095`), `name`, `kind` (`pe`/`pi`/`actuator`), `cmd_mode` (`lock`/`aux`), `has_lock`, `ha_entity`, `ha_lock_entity`. |
+
 ### CLI
 ```text
 openowngateway [-c <config.yaml>] [-b <bind_ip>] [-p <port>] [-P <pwd> | -F <pwd_file>] [-d <serial_device> | --dry-run] [-v]
@@ -174,7 +194,7 @@ openowngateway [-c <config.yaml>] [-b <bind_ip>] [-p <port>] [-P <pwd> | -F <pwd
 
 ## 5. Building, Testing & Installation
 
-- **Linux / Raspberry Pi (`amd64`, `arm64`, `armv7`):** requires `gcc`, `make`, `libssl-dev`.
+- **Linux / Raspberry Pi (`amd64`, `arm64`, `armv7`):** requires `gcc`, `make`, `libssl-dev`, `libsqlite3-dev`.
   ```bash
   make openowngateway
   make -B all test asan   # Runs all C, Python, ASan+UBSan tests

@@ -15,6 +15,11 @@ int web_gui_start(gateway_config_t *cfg, const char *bind_ip);
 /* Stops the Web GUI server and joins its background thread. */
 void web_gui_stop(void);
 
+/* Pushes a lightweight live refresh notification to all connected WebSocket clients
+ * so the Intercom tab updates immediately without manual reload.
+ */
+void web_gui_notify_vct(void);
+
 #ifdef __cplusplus
 }
 #endif

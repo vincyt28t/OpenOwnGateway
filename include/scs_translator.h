@@ -125,12 +125,29 @@ typedef struct {
 } who16_rds_ctx_t;
 
 typedef struct {
+    bool has_last_frame;
+    uint8_t last_des;
+    uint8_t last_loc;
+    uint8_t last_cmd;
+    uint8_t last_arg;
+    int64_t last_ts_ms;
+    bool has_b0;
+    uint16_t b0_addr12;
+    uint8_t b0_arg;
+    int64_t b0_ts_ms;
+    bool has_98;
+    uint16_t last_98_addr12;
+    int64_t last_98_ts_ms;
+} who6_8_ctx_t;
+
+typedef struct {
     scs_pending_req_t entries[SCS_CTX_CAP];
     size_t head;
     who3_f521_ctx_t who3;
     who18_f521_ctx_t who18;
     who22_rds_ctx_t who22_rds;
     who16_rds_ctx_t who16_rds;
+    who6_8_ctx_t who6_8;
 } scs_tx_ctx_t;
 
 void scs_tx_ctx_init(scs_tx_ctx_t *ctx);

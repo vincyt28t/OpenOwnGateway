@@ -2,7 +2,7 @@ ARG BUILD_FROM=debian:bookworm-slim
 FROM ${BUILD_FROM} AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc libc6-dev make libssl-dev && \
+    gcc libc6-dev make libssl-dev libsqlite3-dev && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -15,7 +15,7 @@ RUN make openowngateway
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 jq ca-certificates && \
+    libssl3 libsqlite3-0 jq ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/openowngateway /usr/local/bin/openowngateway

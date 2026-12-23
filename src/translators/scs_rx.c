@@ -239,39 +239,48 @@ void format_energy_where(uint8_t des2, uint8_t des3, char *out, size_t cap) {
     }
 }
 
-static bool tr_rx_who6_vct(uint8_t des, uint8_t loc, uint8_t arg, const char *bus_sfx,
-                           char *out_own, size_t out_cap) {
+static bool tr_rx_who6_vct(uint8_t des, uint8_t loc, uint8_t cmd, uint8_t arg,
+                           const char *bus_sfx, char *out_own, size_t out_cap) {
     const char *sfx = bus_sfx ? bus_sfx : "";
+    unsigned addr12 = (((unsigned)(cmd & 0x0Fu)) << 8) | (unsigned)loc;
     if (des == 0xB6) {
-        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg & 0x01) ? 22 : 24, (unsigned)loc, sfx);
+        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg & 0x01) ? 22 : 24, addr12, sfx);
         return true;
     }
     if (des == 0x96 && (arg == 0xA4 || arg == 0xA0)) {
-        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA4) ? 10 : 23, (unsigned)loc, sfx);
+        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA4) ? 10 : 23, addr12, sfx);
         return true;
     }
     if (des == 0xBD && (arg == 0xA4 || arg == 0xA0)) {
-        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA4) ? 12 : 11, (unsigned)loc, sfx);
+        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA4) ? 12 : 11, addr12, sfx);
         return true;
     }
     if (des == 0x98 && (arg == 0xA0 || arg == 0xA4)) {
-        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA0) ? 0 : 1, (unsigned)loc, sfx);
+        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA0) ? 0 : 1, addr12, sfx);
+        return true;
+    }
+    if (des == 0x98 && (arg == 0xA7 || arg == 0xA3)) {
+        snprintf(out_own, out_cap, "*6*%d*%u%s##", (arg == 0xA7) ? 31 : 32, addr12, sfx);
+        return true;
+    }
+    if (des == 0x95) {
+        snprintf(out_own, out_cap, "*6*0*%u%s##", addr12, sfx);
         return true;
     }
     if (des == 0xA0 || des == 0xA6) {
-        snprintf(out_own, out_cap, "*6*31*%u%s##", (unsigned)loc, sfx);
+        snprintf(out_own, out_cap, "*6*31*%u%s##", addr12, sfx);
         return true;
     }
-    if (des == 0xB5 && (arg == 0x88 || arg == 0x08)) {
-        snprintf(out_own, out_cap, "*6*9*%u%s##", (unsigned)loc, sfx);
+    if (des == 0xB5 && (arg == 0x88 || arg == 0x08 || arg == 0x0C || arg == 0x98 || arg == 0xB8)) {
+        snprintf(out_own, out_cap, "*6*9*%u%s##", addr12, sfx);
         return true;
     }
-    if (des == 0xB2) {
-        snprintf(out_own, out_cap, "*8*1*%u%s##", (unsigned)loc, sfx);
+    if (des == 0xB0 || des == 0x91 || des == 0xB2 || des == 0x9E) {
+        snprintf(out_own, out_cap, "*8*1*%u%s##", addr12, sfx);
         return true;
     }
-    if (des == 0xB4) {
-        snprintf(out_own, out_cap, "*8*1*1%u%s##", (unsigned)loc, sfx);
+    if (des == 0xB3 || des == 0xB4) {
+        snprintf(out_own, out_cap, "*8*1*1%u%s##", addr12, sfx);
         return true;
     }
     return false;
@@ -505,8 +514,8 @@ bool scs_std_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         return true;
     }
 
-    /* Video Door Entry WHO=6 (MH202 bt_vct, cmd=0x60) */
-    if (cmd == 0x60 && tr_rx_who6_vct(des, loc, arg, "", out_own, out_cap)) {
+    /* Video Door Entry WHO=6/8 (3488/C300X/MH202 bt_vct, cmd=0x60..0x6F with 12-bit address) */
+    if ((cmd & 0xF0) == 0x60 && tr_rx_who6_vct(des, loc, cmd, arg, "", out_own, out_cap)) {
         return true;
     }
 
@@ -966,7 +975,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
             snprintf(out_own, out_cap, "*14*%d*%s%s##", (cmd == 0x10) ? 1 : 0, where14, bus_sfx);
             return true;
         }
-        if (cmd == 0x60 && tr_rx_who6_vct(loc2, loc3, arg, bus_sfx, out_own, out_cap)) {
+        if ((cmd & 0xF0) == 0x60 && tr_rx_who6_vct(loc2, loc3, cmd, arg, bus_sfx, out_own, out_cap)) {
             return true;
         }
         if (tr_rx_who0_cmd(loc2, loc3, cmd, arg, bus_sfx, out_own, out_cap)) {
@@ -1010,7 +1019,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
     }
 
     /* VCT riser / public bus extended prefix (C300X / 3488 bt_vct: 0xE3) */
-    if (des1 == 0xE3 && des2 == 0x00 && cmd == 0x60) {
+    if (des1 == 0xE3 && des2 == 0x00 && (cmd & 0xF0) == 0x60) {
         char bus_sfx[12];
         uint8_t bus_id = (des3 != 0) ? des3 : (uint8_t)(loc1 & 0x0F);
         if (bus_id != 0) {
@@ -1018,7 +1027,7 @@ bool scs_ext_to_own(const scs_frame_t *in, char *out_own, size_t out_cap) {
         } else {
             bus_sfx[0] = '\0';
         }
-        if (tr_rx_who6_vct(loc2, loc3, arg, bus_sfx, out_own, out_cap)) {
+        if (tr_rx_who6_vct(loc2, loc3, cmd, arg, bus_sfx, out_own, out_cap)) {
             return true;
         }
     }

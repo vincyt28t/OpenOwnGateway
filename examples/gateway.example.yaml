@@ -69,49 +69,41 @@ hometouch:
     - id: "floor_0"
       name: "Ground Floor"
       number: 0
+      rooms:
+        - id: "room_living"
+          name: "Living Room"
+          devices:
+            - id: "light_living"
+              name: "Living Room Light"
+              device: "light"            # light | automation | thermostat | energy | player
+              type: "Light ON/OFF"       # Light ON/OFF | Light Dimmer | Shutter | ThermostatStandAlone | Energy Meter | Energy Central Unit | Player
+              address: "11"              # SCS address (e.g., "11", "0013", "21")
 
-  rooms:
-    - id: "room_living"
-      name: "Living Room"
-      floor_id: "floor_0"
+            - id: "shutter_living"
+              name: "Living Room Shutter"
+              device: "automation"
+              type: "Shutter"
+              address: "21"
 
-  devices:
-    - id: "light_living"
-      name: "Living Room Light"
-      device: "light"            # light | automation | thermostat | energy | player | scene
-      type: "Light ON/OFF"       # Light ON/OFF | Light Dimmer | Shutter | ThermostatStandAlone | Energy Meter | Energy Central Unit | Player
-      address: "11"              # SCS address (e.g., "11", "0013", "21")
-      room_id: "room_living"
-      # ha_entity: "light.living_room"   # Optional: linked HA entity
+            - id: "thermo_living"
+              name: "Living Room Thermostat"
+              device: "thermostat"
+              type: "ThermostatStandAlone"
+              address: "1"
+              # ha_entity: "climate.living_room"   # Optional: use HA climate instead of SCS bus
 
-    - id: "shutter_living"
-      name: "Living Room Shutter"
-      device: "automation"
-      type: "Shutter"
-      address: "21"
-      room_id: "room_living"
+            - id: "energy_main"
+              name: "Main Energy Meter"
+              device: "energy"
+              type: "Energy Meter"
+              address: "52"
 
-    - id: "thermo_living"
-      name: "Living Room Thermostat"
-      device: "thermostat"
-      type: "ThermostatStandAlone"
-      address: "1"
-      room_id: "room_living"
-
-    - id: "energy_main"
-      name: "Main Energy Meter"
-      device: "energy"
-      type: "Energy Meter"
-      address: "52"
-      room_id: "room_living"
-
-    - id: "player_living"
-      name: "Living Room Music"
-      device: "player"
-      type: "Player"
-      address: "1"
-      room_id: "room_living"
-      ha_entity: "media_player.living_room"   # Home Assistant media_player entity
+            - id: "player_living"
+              name: "Living Room Music"
+              device: "player"
+              type: "Player"
+              address: "1"
+              ha_entity: "media_player.living_room"   # Required: HA media_player entity
 
   scenes:
     - id: "scene_out"
@@ -121,14 +113,13 @@ hometouch:
 
   alarm:
     enabled: false
-    pin: "1234"
+    pin: "123456"
     central_unit:
       id: "cu_main"
       name: "Alarm Central Unit"
       ha_entity: "alarm_control_panel.home"
       # power_entity: "binary_sensor.alarm_power"
       # battery_entity: "binary_sensor.alarm_battery"
-      # battery_level_entity: "sensor.alarm_battery"
       # gsm_entity: "binary_sensor.alarm_gsm"
     partitions:
       - id: "part_1"
@@ -143,3 +134,35 @@ hometouch:
         # battery_entity: "binary_sensor.front_door_battery"
         # battery_level_entity: "sensor.front_door_battery_level"
         # bypass_entity: "switch.front_door_bypass"
+
+# Optional MQTT 3.1.1 client for persistent Home Assistant Discovery entities (Intercom)
+mqtt:
+  enabled: false
+  host: "core-mosquitto"
+  port: 1883
+  username: ""
+  password: ""
+  client_id: "openowngateway"
+  topic_prefix: "openowngateway"
+  discovery_prefix: "homeassistant"
+
+# Optional Videocitofonia / Intercom (WHO=6/8) module with SQLite archive & standalone actuators
+vct:
+  enabled: false
+  max_events: 200              # Default page size in Web GUI (16..1000)
+  retention_days: 5475         # SQLite retention in days (5475 = 15 years, 0 = unlimited)
+  # db_path: "/homeassistant/openowngateway/intercom_events.db"
+  # ha_last_event_entity: ""   # Optional REST fallback/override
+  units:
+    - address: 4000
+      name: "Main Door"
+      kind: "pe"               # pe | pi | actuator
+      cmd_mode: "lock"         # lock (*6*10/*6*23) | aux (*6*12/*6*11)
+      has_lock: true
+    - address: 1
+      name: "Floor 1"
+      kind: "pi"
+    - address: 4001
+      name: "Stair Light"
+      kind: "actuator"
+      cmd_mode: "aux"

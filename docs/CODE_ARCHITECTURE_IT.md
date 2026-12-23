@@ -18,7 +18,7 @@ OpenOwnGateway è scritto in C11 puro (`-std=c11 -O2 -Wall -Wextra -Werror -peda
 | `include/own_protocol.h`, `src/own_protocol.c` | Parser frame OpenWebNet (`own_frame_t`), classificatore WHO di configurazione e mappatura WHO → sistema SCS. |
 | `include/own_hmac.h`, `src/own_hmac.c` | Autenticazione SHA-256 HMAC (`*98*2##`) e calcolo legacy OPEN (`own_open_calc_pass`). |
 | `include/own_server.h`, `src/own_server.c` | Server TCP OpenWebNet non bloccante (`:20000`), sessioni (`CMD`/`MON`), rate-limiting, loop `select()`, Deep Frame Logging, Unknown Frames Log, client Reference Gateway e ring-buffer live. |
-| `include/scs_translator.h`, `src/scs_translator.c` | Dispatcher traduzione (`own_to_scs`, `scs_to_own`), parser `WHERE` e contesto stateful RX (`scs_tx_ctx_t` per WHO 3, WHO 16 RDS, WHO 18 F521/stream, WHO 22 RDS). |
+| `include/scs_translator.h`, `src/scs_translator.c` | Dispatcher traduzione (`own_to_scs`, `scs_to_own`), parser `WHERE` e contesto stateful RX (`scs_tx_ctx_t` per WHO 3, WHO 6/8 Intercom, WHO 16 RDS, WHO 18 F521/stream, WHO 22 RDS). |
 | `src/translators/tr_common.h` | Prototipi condivisi e helper di parsing (`tr_parse_int_range`, `tr_parse_two_ints`, `tr_parse_three_ints`, `tr_parse_scs_addr`, `tr_parse_where_with_bus`, `tr_format_scs_addr`). |
 | `src/translators/who0_1_2.c` | Traduttori TX per `WHO=1` (Illuminazione), `WHO=2` (Automazione) e `WHO=14` (Blocco Attuatori). |
 | `src/translators/who3_4_5.c` | Traduttori TX per `WHO=3` (Gestione Carichi), `WHO=4` (Termoregolazione) e `WHO=5` (Antifurto). |
@@ -27,6 +27,9 @@ OpenOwnGateway è scritto in C11 puro (`-std=c11 -O2 -Wall -Wextra -Werror -peda
 | `src/translators/who18_22_25.c` | Traduttori TX per `WHO=18` (Gestione Energia + scheduler auto-update `DIM=1200`), `WHO=22` (Diffusione Sonora moderna) e `WHO=25` (CEN+ / Contatti puliti / IR). |
 | `src/translators/who10xx.c` | Traduttori TX per diagnostica/configurazione `WHO=1000, 1001, 1004, 1008, 1013, 1018, 1027`. |
 | `src/translators/scs_rx.c` | Decoder stateless SCS → OWN (`scs_std_to_own`, `scs_ext_to_own`) per frame da 7 e 11 byte. |
+| `include/vct_db.h`, `src/vct_db.c` | Database SQLite3 thread-safe in modalità WAL per archiviazione storica eventi Intercom (`WHO=6/8`), pruning per retention e query JSON paginate indicizzate. |
+| `include/mqtt_client.h`, `src/mqtt_client.c` | Client MQTT 3.1.1 minimale in C puro (POSIX/WinSock, zero dipendenze esterne) con reconnect automatico, keepalive `PINGREQ`, LWT availability e pub/sub QoS 0. |
+| `include/vct_service.h`, `src/vct_service.c` | Macchina a stati Intercom (`WHO=6/8`), attribuzione sessione apertura serratura, supporto attuatori `actuator` (`lock`/`aux`), MQTT Discovery e callback push WS live. |
 | `include/hometouch_server.h`, `src/hometouch_server.c` | Server HTTPS/WSS HomeTouch 3488 (`:8080`), announcer mDNS `_netcom._tcp.local.` (`:5353`), dispatcher JSON-RPC e poller/controller REST verso Home Assistant. |
 | `include/web_gui.h`, `src/web_gui.c`, `src/web_gui_html.h` | Studio HTTP/WebSocket integrato (`:8088` / Ingress HA), endpoint REST API e frontend HTML/JS. |
 | `include/win_launcher.h`, `src/win_launcher.c` | Launcher grafico/tray Win32 per Windows (`win_launcher_show_dialog`, `win_launcher_show_running_window`, `win_launcher_error_box`). |
@@ -129,6 +132,7 @@ Implementa l'autenticazione OpenWebNet `*98*2##` basata su SHA-256 HMAC (obbliga
    - Sopprime il fallback a 16-bit troncato dopo aver osservato un valore a 32-bit `> 65535` (`who18_has_seen32_gt16`).
 3. **`who22_rds_try_handle` (`who22_rds_ctx_t`):** Riassembla gli stream RDS WHO=22 `D1/D2/D5 <mp> 8x 35`.
 4. **`who16_rds_try_handle` (`who16_rds_ctx_t`):** Riassembla gli stream RDS WHO=16 `D1 <src> F8 35` (da `loc2=0x01, loc3=0xC0, cmd=0x02` al terminatore `arg=0x04` -> `*#16*10<src>*8*...##`).
+5. **`who6_8_try_handle` (`who6_8_ctx_t`):** Gestisce frame Intercom `WHO=6/8` a 12 bit (`0..4095`, `(cmd & 0xF0) == 0x60`), deduplica ritrasmissioni entro `100 ms`, assorbe il selettore `0x98 + 0xA0` (`<= 500 ms`) e accoppia `0xB0 + 0x91` (`<= 2000 ms`) in `*8*1#<caller>*<callee>##`.
 
 ### 5.3 Matrice Tecnica Completa `WHO` / `WHAT` / `DIM`
 
@@ -140,7 +144,7 @@ Implementa l'autenticazione OpenWebNet `*98*2##` basata su SHA-256 HMAC (obbliga
 | **`3`** | `0..3` (numerico `0..255` o `#1..#8`), stato `*#3##`, `*#3*#1..8##` | `10*0..4` (`*#3*10*dim##`) | `9B <w> 12`, `B7 <1..8> 13`, `AA 00 16 14/13/12/10/11/06..09` + `19/1A` |
 | **`4`** | `0..3` (modo), `102/103/111/202/203/211/302/303/311` (centrale), `115/215/315`, `26/27/31/39`, `3000..33000` (split `3#Z#N`), `40..45` | `0, 2, 3, 4, 5, 7, 8, 11, 12, 13, 14, 16, 17, 18, 20, 21, 29, 30, 31, 32, 60` | `C0..C5`, `D1/D2 ... 03`, `B4` sonde temp, `loc1=0x34` |
 | **`5`** | `0..3`, `36#<PIN5>` (disarmo), `50#<PIN5>#<8zone>` (armo), RX `11..18` | Stato `*#5*#N##` | `C1 CD 42/4A/4B/4C`, `B0/B4/B6/B7`, `D1 C1 04 03/04` |
-| **`6` & `8`** | `0, 1, 9..12, 19..24, 31, 32` (scoped ad avvisi chiamata e attuatori dietro F422) | — | `98/A0/B5/96/BD/B6` `60` + `EC/E4` |
+| **`6` & `8`** | `0, 1, 9..12, 19..24, 31, 32` (12-bit `0..4095`; attuatori `actuator` `lock`/`aux`, pairing chiamate, ciclica telecamere, senza A/V) | — | `95/96/98/9E/A0/A6/B0/B2/B3/B4/B5/B6/BD` `(cmd & 0xF0) == 0x60` + `EC/E4` |
 | **`9`** | `0..3`, `1..9` | — | `0x12`, `EC` multi-bus `#4#<bus>` |
 | **`13`** | `29`, `35` (locale) | `0, 1, 22` (Ora, Data, DataOra), `10..17` (info locali gateway) | RTC locale + `D2 00 09 06/07` (`who13_build_datetime_frames`) |
 | **`14`** | `0` (Sblocca `0x00`), `1` (Blocca `0xFF`) | — | Ext `42 14 00 00 00/FF` + `#4#<bus>` |
@@ -181,6 +185,7 @@ Implementa l'autenticazione OpenWebNet `*98*2##` basata su SHA-256 HMAC (obbliga
 - `GET /api/ha/entities` — recupera la lista entità di Home Assistant per la mappatura
 - `POST /api/verbose` & `POST /api/unknown_log` — attiva/disattiva i flag a runtime
 - `GET /api/deep_log`, `POST /api/deep_log/clear`, `GET /api/deep_ht_log`, `POST /api/deep_ht_log/clear`
+- `GET /api/vct` (parametri query: `limit`, `offset`, `type`, `unit`, `from_ms`, `to_ms`), `POST /api/vct/clear`, `POST /api/vct/open_lock` (con push WS live `{"type":"vct_update"}` tramite `web_gui_notify_vct()`)
 
 ### 7.2 Launcher Win32 (`include/win_launcher.h`)
 
@@ -195,7 +200,15 @@ Implementa l'autenticazione OpenWebNet `*98*2##` basata su SHA-256 HMAC (obbliga
 - `gateway`: `bind`, `port`, `password`, `password_file`, `serial_device`, `dry_run`, `verbose`, `max_clients`, `unknown_log`, `unknown_log_path`, `deep_log`, `deep_log_path`, `deep_log_ht_path`, `deep_log_whos`, `deep_log_exclude_whos`, `deep_log_include_btgw`, `deep_log_include_ht`, `ref_gateway_enabled`, `ref_gateway_host`, `ref_gateway_port`, `ref_gateway_password`
 - `web_gui`: `enabled`, `port`, `password`
 - `homeassistant`: `url`, `token`, `token_file`, `poll_sec`
+- `mqtt`: `enabled`, `host`, `port`, `username`, `password`, `client_id`, `topic_prefix`, `discovery_prefix`
+- `vct`: `enabled`, `max_events`, `retention_days`, `db_path`, `ha_last_event_entity`, `units[]` (`address`, `name`, `kind`, `cmd_mode`, `has_lock`, `ha_entity`, `ha_lock_entity`)
 - `hometouch`: `enabled`, `port`, `installer_code`, `device_id`, `firmware_version`, `plant_name`, `mdns`, `max_clients`, `tls_cert`, `tls_key`, `thermo_sys_id`, `floors[]`, `rooms[]`, `devices[]`, `scenes[]`, `alarm`
+
+### 8.3 Moduli Intercom (`vct_db`, `vct_service`, `mqtt_client`)
+
+- **`include/vct_db.h`, `src/vct_db.c`:** Database SQLite3 thread-safe in modalità WAL (`vct_events`: `id`, `ts_ms`, `type`, `src_addr`, `dst_addr`, `message`, `raw_own`) con indici su `ts_ms`, `type`, `src_addr`, `dst_addr`, pruning per retention e query JSON paginate.
+- **`include/vct_service.h`, `src/vct_service.c`:** Macchina a stati Intercom (`idle`/`ringing`/`calling`/`in_call`), attribuzione sessione apertura serratura, supporto attuatori `WHO=6` standalone (`lock` `10/23` o `aux` `12/11`), MQTT Discovery e callback di notifica WebSocket `vct_update`.
+- **`include/mqtt_client.h`, `src/mqtt_client.c`:** Client MQTT 3.1.1 minimale in C puro (POSIX/WinSock, zero dipendenze esterne) con reconnect automatico, keepalive `PINGREQ`, LWT availability, publish/retain QoS 0 e subscribe QoS 0.
 
 ### 8.2 Verifica Automatica (`Makefile`)
 

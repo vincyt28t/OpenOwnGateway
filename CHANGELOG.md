@@ -2,6 +2,31 @@
 
 All notable changes to **OpenOwnGateway** are documented in this file.
 
+## [1.0.4] - 2026-12-23
+
+### Videocitofonia (`WHO=6` / `WHO=8`) Protocol Fixes
+- **12-bit Addressing:** Fixed `who6_8_parse_where()` / `who6_8_emit_std_or_bus()` in `src/translators/who6_16.c` to support full `0..4095` addressing (removed legacy `- 4000` bug) and updated `src/translators/scs_rx.c` to match `(cmd & 0xF0) == 0x60` across all 3 RX sites.
+- **Real-Bus Event Mapping & State Machine (`scs_translator.h/.c`, `scs_rx.c`):**
+  - Extended `0xB5` (`CALL_END`) to accept `0x88, 0x08, 0x0C, 0x98, 0xB8`.
+  - Added `0xB0`/`0x91`/`0x9E` → `*8*1*<addr12>##`, `0xB3`/`0xB4` → `*8*1*1<addr12>##`, camera cycling `0x98 A7/A3` → `*6*31/32*<addr12>##`, and `0x95` → `*6*0*<addr12>##`.
+  - Added `who6_8_ctx_t` for `100 ms` bus retry deduplication, `0x98 + 0xA0` selector absorption (`<= 500 ms`), and `0xB0 + 0x91` call pairing (`*8*1#<caller>*<callee>##`, `<= 2000 ms`).
+
+### Modular Intercom Service, SQLite Archive & Standalone `WHO=6` Actuators
+- **Extracted `vct_service.c/.h` & `vct_db.c/.h`:** Moved Intercom logic out of `src/hometouch_server.c` (~290 lines smaller) into dedicated modules.
+- **Long-Term SQLite Database (WAL mode):** Stores events persistently (`vct.db_path`, default `<config_dir>/intercom_events.db`) with configurable `vct.retention_days` (default `5475` = 15 years, `0` = unlimited) and indexed queries by timestamp, type, and unit address.
+- **Standalone `WHO=6` Actuators:** Added `kind: actuator` and `cmd_mode: lock|aux` (`*6*10/*6*23` or `*6*12/*6*11`) in `vct.units[]`, plus fixed `Active` address decoding (`*8*1*<addr>##` vs `*8*1*1<addr>##`).
+
+### Zero-Dependency MQTT 3.1.1 & Home Assistant Discovery
+- Added `include/mqtt_client.h` & `src/mqtt_client.c` (pure C POSIX/WinSock, auto-reconnect, keepalive `PINGREQ`, LWT `<topic_prefix>/status`).
+- Auto-registers persistent Home Assistant entities with `unique_id` under the *OpenOwnGateway Intercom* device: `Last Event` sensor, per-unit activity `binary_sensor`, lock/actuator `binary_sensor`, and native `button` (*Open Lock* / *Trigger*).
+
+### Web GUI Studio & Packaging
+- Added **Intercom** tab with live WebSocket auto-refresh (`{"type":"vct_update"}`), full date/time archive table, type/unit/date filters, pagination, SQLite & MQTT status pills, and *Open Lock* / *Trigger* buttons.
+- Added **Full Configuration → Intercom** and **MQTT Discovery** editor cards with Home Assistant entity pickers.
+- Updated `Makefile` (`-lsqlite3`) and `ha_addon/Dockerfile` (`libsqlite3-dev` / `libsqlite3-0`).
+
+---
+
 ## [1.0.3] - 2026-12-21
 
 ### MH202 + F461 Cross-Audit & Protocol Fixes

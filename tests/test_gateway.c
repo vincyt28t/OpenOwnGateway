@@ -723,6 +723,89 @@ static void test_all_extended_whos(void) {
     scs_build_std(&res.frames[0], 0xB4, 2, 0x60, 0x00);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
     assert(strcmp(own_buf, "*8*1*12##") == 0);
+
+    /* 12-bit VCT TX+RX (3488/C300X PE 4000=0xFA0, 4001=0xFA1, 4011=0xFAB & real log flows) */
+    assert(own_parse_frame("*6*10*4000##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x96, 0xA0, 0x6F, 0xA4);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*10*4000##") == 0);
+    assert(own_parse_frame("*6*23*4000##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x96, 0xA0, 0x6F, 0xA0);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*23*4000##") == 0);
+    assert(own_parse_frame("*6*10*4001##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0x96, 0xA1, 0x6F, 0xA4);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*10*4001##") == 0);
+    assert(own_parse_frame("*6*9*4011##", &own) && own_to_scs(&own, &res));
+    assert_std_frame(&res.frames[0], 0xB5, 0xAB, 0x6F, 0x88);
+    scs_build_std(&res.frames[0], 0xB5, 0xAB, 0x6F, 0x08);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*9*4011##") == 0);
+    /* Intercom CALL_END (arg=0x0C) */
+    scs_build_std(&res.frames[0], 0xB5, 0x02, 0x60, 0x0C);
+    assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)));
+    assert(strcmp(own_buf, "*6*9*2##") == 0);
+    /* Stateful WHO=6/8 sequences: autoswitching 98+A0, B0+91 call pairing, B3/B4, retry dedup */
+    {
+        scs_tx_ctx_t vctx;
+        scs_tx_ctx_init(&vctx);
+        /* Autoswitching: 98 A0 6F A4 + A0 A0 6F 02 */
+        scs_build_std(&res.frames[0], 0x98, 0xA0, 0x6F, 0xA4);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*6*1*4000##") == 0);
+        scs_build_std(&res.frames[0], 0xA0, 0xA0, 0x6F, 0x02);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        /* Incoming call PE 11 (4011) -> PI 1 (1) */
+        scs_build_std(&res.frames[0], 0xB0, 0xAB, 0x6F, 0x08);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        scs_build_std(&res.frames[0], 0x91, 0x01, 0x60, 0x08);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*8*1#4011*1##") == 0);
+        /* Intercom PI 2 -> PI 3 */
+        scs_build_std(&res.frames[0], 0xB0, 0x02, 0x60, 0x0C);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        scs_build_std(&res.frames[0], 0x91, 0x03, 0x60, 0x0C);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*8*1#2*3##") == 0);
+        /* Answer B3 + PE activation B4 + duplicate suppression */
+        scs_build_std(&res.frames[0], 0xB3, 0x02, 0x60, 0x88);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*8*1*12##") == 0);
+        scs_build_std(&res.frames[0], 0xB4, 0xA0, 0x6F, 0x88);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*8*1*14000##") == 0);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        /* Lock press + rapid duplicate retry absorbed */
+        scs_build_std(&res.frames[0], 0x96, 0xA0, 0x6F, 0xA4);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*6*10*4000##") == 0);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        /* Camera cycling (98 A7/A3 + A0 absorbed, 9E, 95) */
+        scs_build_std(&res.frames[0], 0x98, 0xA0, 0x6F, 0xA7);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*6*31*4000##") == 0);
+        scs_build_std(&res.frames[0], 0xA0, 0xA0, 0x6F, 0x02);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        scs_build_std(&res.frames[0], 0x98, 0xA0, 0x6F, 0xA3);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*6*32*4000##") == 0);
+        scs_build_std(&res.frames[0], 0xA0, 0xA0, 0x6F, 0x02);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(own_buf[0] == '\0');
+        scs_build_std(&res.frames[0], 0x9E, 0xA1, 0x6F, 0x98);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*8*1*4001##") == 0);
+        scs_build_std(&res.frames[0], 0x95, 0xA0, 0x6F, 0x98);
+        assert(scs_to_own_ctx(&vctx, &res.frames[0], own_buf, sizeof(own_buf)));
+        assert(strcmp(own_buf, "*6*0*4000##") == 0);
+    }
 }
 
 static void test_mission_complete_regressions(void) {
@@ -1556,8 +1639,8 @@ static void test_who_disambiguation_and_gaps(void) {
 
     /* WHO=6 & WHO=8 riser bus (#2 / #4#02 / 40xx), compound WHAT, and D2 RX */
     assert(own_parse_frame("*6*0*4005##", &own) && own_to_scs(&own, &res) && res.frame_count == 2);
-    assert_std_frame(&res.frames[0], 0x98, 5, 0x60, 0xA0);
-    assert_std_frame(&res.frames[1], 0xA0, 5, 0x60, 0x01);
+    assert_std_frame(&res.frames[0], 0x98, 0xA5, 0x6F, 0xA0);
+    assert_std_frame(&res.frames[1], 0xA0, 0xA5, 0x6F, 0x01);
     assert(own_parse_frame("*6*10*40#4#02##", &own) && own_to_scs(&own, &res));
     assert_ext_frame(&res.frames[0], 0xEC, 0x02, 0x00, 0x00, 0x96, 40, 0x60, 0xA4);
     assert(scs_to_own(&res.frames[0], own_buf, sizeof(own_buf)) && strcmp(own_buf, "*6*10*40#4#02##") == 0);

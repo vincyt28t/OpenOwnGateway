@@ -1,7 +1,7 @@
 CC ?= gcc
 MINGW_CC ?= x86_64-w64-mingw32-gcc
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc -Ithird_party
-LDFLAGS ?= -lssl -lcrypto -lm -pthread
+LDFLAGS ?= -lssl -lcrypto -lsqlite3 -lm -pthread
 
 TR_SRCS = src/scs_translator.c \
 	src/translators/who0_1_2.c \
@@ -12,7 +12,7 @@ TR_SRCS = src/scs_translator.c \
 	src/translators/who10xx.c \
 	src/translators/scs_rx.c
 
-SRCS = src/own_protocol.c src/own_hmac.c $(TR_SRCS) src/scsgate.c src/own_server.c src/gateway_config.c src/hometouch_server.c src/web_gui.c src/win_launcher.c third_party/cJSON.c src/main.c
+SRCS = src/own_protocol.c src/own_hmac.c $(TR_SRCS) src/scsgate.c src/own_server.c src/gateway_config.c src/vct_db.c src/mqtt_client.c src/vct_service.c src/hometouch_server.c src/web_gui.c src/win_launcher.c third_party/cJSON.c src/main.c
 TEST_SRCS = src/own_protocol.c src/own_hmac.c $(TR_SRCS) tests/test_gateway.c
 
 .PHONY: all test asan windows clean
@@ -41,7 +41,7 @@ asan:
 	rm -f test_gateway_asan
 
 windows:
-	$(MINGW_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 -mwindows -static -o OpenOwnGateway.exe $(SRCS) -lssl -lcrypto -lws2_32 -lcrypt32 -lbcrypt -lgdi32 -lcomdlg32 -lshell32 -ladvapi32
+	$(MINGW_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 -mwindows -static -o OpenOwnGateway.exe $(SRCS) -lssl -lcrypto -lsqlite3 -lws2_32 -lcrypt32 -lbcrypt -lgdi32 -lcomdlg32 -lshell32 -ladvapi32
 
 clean:
 	rm -rf openowngateway OpenOwnGateway.exe own_scsgate_gateway own_scsgate_gateway.exe test_gateway test_gateway.exe test_roundtrip_stress test_roundtrip_stress.exe test_gateway_asan tests/__pycache__

@@ -301,3 +301,37 @@ Nel tuo client OpenWebNet (es. integrazione `myhome` / `openwebnet` su Home Assi
 - **Modello gateway:** seleziona **Gateway OpenWebNet Generico** (se richiesto).
 
 > **Nota sul campo `WHEN`:** Il campo opzionale `WHEN` del protocollo OpenWebNet (`*WHO*WHAT*WHERE*WHEN##`) **non è implementato**.
+
+---
+
+## 9. Intercom / Videocitofonia (`vct:`), Database SQLite & MQTT Discovery (`mqtt:`)
+
+Aggiunto nella **v1.0.4**, il modulo opzionale `vct:` gestisce la **segnalazione e gli attuatori** della videocitofonia SCS `WHO=6/8` (chiamate da posti esterni, intercom tra piani, apertura serratura, ciclica telecamere e attuatori `WHO=6` standalone — *non trasporta flussi audio/video*).
+
+### A cosa serve MQTT (Mosquitto broker)
+- Le API REST di Home Assistant (`/api/states/<entity_id>`) creano solo entità **temporanee**: senza `unique_id`, non assegnabili alle stanze/aree, che spariscono al riavvio di HA finché non vengono ripubblicate e senza pulsanti nativi.
+- Con **MQTT Discovery** (usando l'add-on ufficiale **Mosquitto broker** su HA), OpenOwnGateway **genera automaticamente entità stabili e permanenti** nell'Entity Registry di Home Assistant sotto il dispositivo *OpenOwnGateway Intercom*:
+  - `sensor`: **Last Event** (descrizione leggibile + attributi JSON),
+  - `binary_sensor`: stato attività per ogni unità (`PE`/`PI`),
+  - `binary_sensor` + **`button`** nativo (*Open Lock* / *Trigger*): per ogni unità con `has_lock: true` o `kind: actuator`.
+- *Nota:* luci, tapparelle e clima (`WHO=1/2/4`) **non** vengono esportati via MQTT Discovery, così puoi continuare a gestirli tramite integrazioni OpenWebNet dedicate (es. `anotherjulien/MyHome`).
+
+### 9.1 Sezione `mqtt:`
+- `enabled` (`bool`, default `false`): abilita il client MQTT 3.1.1 integrato (zero dipendenze esterne).
+- `host` (`string`), `port` (`int`, default `1883`): indirizzo del broker (su HA con add-on Mosquitto: `core-mosquitto`).
+- `username`, `password`: credenziali opzionali del broker.
+- `client_id` (default `"openowngateway"`), `topic_prefix` (default `"openowngateway"`), `discovery_prefix` (default `"homeassistant"`).
+
+### 9.2 Sezione `vct:`
+- `enabled` (`bool`, default `false`): abilita modulo Intercom, DB SQLite ed endpoint `/api/vct*`.
+- `max_events` (`int`, `16..1000`, default `200`): dimensione pagina predefinita nella tab **Intercom** della Web GUI.
+- `retention_days` (`int`, default `5475` = 15 anni, `0` = illimitato): pruning automatico dei record più vecchi all'avvio.
+- `db_path` (`string`, opzionale): percorso del file SQLite (default `<config_dir>/intercom_events.db`).
+- `ha_last_event_entity` (`string`, opzionale): entità REST di fallback/override per l'ultimo evento.
+- `units[]`:
+  - `address` (`0..4095`): indirizzo SCS a 12 bit (`0..3999` `PI`, `4000..4095` `PE`, o qualunque indirizzo attuatore `WHO=6`).
+  - `name`: nome visualizzato.
+  - `kind`: `"pe"` | `"pi"` | `"actuator"`.
+  - `cmd_mode`: `"lock"` (`*6*10/*6*23`, default) | `"aux"` (`*6*12/*6*11`).
+  - `has_lock` (`bool`): abilita pulsante serratura/trigger per unità `pe`/`pi` (sempre attivo per `actuator`).
+  - `ha_entity`, `ha_lock_entity`: entità REST opzionali di fallback/override.

@@ -14,6 +14,7 @@ extern "C" {
 #define CFG_MAX_DEVICES    128
 #define CFG_MAX_PARTITIONS 16
 #define CFG_MAX_SENSORS    64
+#define CFG_MAX_VCT_UNITS  32
 
 typedef struct {
     char id[48];
@@ -149,6 +150,37 @@ typedef struct {
 } web_gui_config_t;
 
 typedef struct {
+    int address;             /* 12-bit VCT address: 0..3999 (PI), 4000..4095 (PE/actuator) */
+    char name[64];           /* Custom label (e.g. "Main Door", "Floor 1", "Stair Light") */
+    char kind[12];           /* "pe" | "pi" | "actuator" */
+    char cmd_mode[12];       /* "lock" (WHO 6 10/23, default) | "aux" (WHO 6 12/11) */
+    bool has_lock;           /* Enables lock/trigger button for PE/PI units (always on for actuator) */
+    char ha_entity[96];      /* Optional HA binary_sensor entity for state (REST fallback) */
+    char ha_lock_entity[96]; /* Optional HA entity updated on lock/aux press/release (REST fallback) */
+} vct_unit_config_t;
+
+typedef struct {
+    bool enabled;
+    char host[128];
+    uint16_t port;
+    char username[64];
+    char password[128];
+    char client_id[64];
+    char topic_prefix[64];
+    char discovery_prefix[64];
+} mqtt_config_t;
+
+typedef struct {
+    bool enabled;
+    int max_events;              /* In-memory/default page limit (16..1000, default 200) */
+    int retention_days;          /* SQLite retention in days (0 = unlimited, default 5475 = 15 years) */
+    char db_path[260];           /* SQLite DB file path (empty -> <config_dir>/intercom_events.db) */
+    char ha_last_event_entity[96]; /* Optional HA sensor entity (REST fallback/override) */
+    vct_unit_config_t units[CFG_MAX_VCT_UNITS];
+    size_t unit_count;
+} vct_config_t;
+
+typedef struct {
     char config_path[260];
     char bind_ip[64];
     uint16_t port;
@@ -173,7 +205,9 @@ typedef struct {
     bool deep_log_include_ht;
     web_gui_config_t web_gui;
     ha_config_t ha;
+    mqtt_config_t mqtt;
     ht_config_t ht;
+    vct_config_t vct;
 } gateway_config_t;
 
 void gateway_config_init_defaults(gateway_config_t *cfg);

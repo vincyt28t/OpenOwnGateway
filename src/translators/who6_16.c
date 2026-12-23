@@ -3,9 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
-/* WHO=6 & WHO=8 shared Video Door Entry / Riser Bus helpers (MH202 bt_vct) */
-static bool who6_8_parse_where(const char *w, uint8_t *dove, bool *has_bus, uint8_t *bus) {
-    *dove = 0;
+/* WHO=6 & WHO=8 shared Video Door Entry / Riser Bus helpers (3488/C300X/MH202 bt_vct)
+ * 12-bit address encoding: addr12 = ((cmd & 0x0F) << 8) | loc
+ *   0..3999    (0x000..0xF9F): Internal unit (PI)
+ *   4000..4095 (0xFA0..0xFFF): External unit (PE), e.g. 4000 -> cmd=0x6F, loc=0xA0 */
+static bool who6_8_parse_where(const char *w, uint16_t *addr12, bool *has_bus, uint8_t *bus) {
+    *addr12 = 0;
     *has_bus = false;
     *bus = 0;
     if (!w || w[0] == '\0') {
@@ -34,26 +37,24 @@ static bool who6_8_parse_where(const char *w, uint8_t *dove, bool *has_bus, uint
     memcpy(base, w, blen);
     base[blen] = '\0';
     int val = 0;
-    if (tr_parse_int_range(base, 0, 255, &val)) {
-        *dove = (uint8_t)val;
-        return true;
-    }
-    if (tr_parse_int_range(base, 4000, 4255, &val)) {
-        *dove = (uint8_t)(val - 4000);
+    if (tr_parse_int_range(base, 0, 4095, &val)) {
+        *addr12 = (uint16_t)val;
         return true;
     }
     return false;
 }
 
-static bool who6_8_emit_std_or_bus(own_to_scs_result_t *out, uint8_t des, uint8_t dove,
-                                    uint8_t cmd, uint8_t arg, bool has_bus, uint8_t bus) {
+static bool who6_8_emit_std_or_bus(own_to_scs_result_t *out, uint8_t des, uint16_t addr12,
+                                    uint8_t arg, bool has_bus, uint8_t bus) {
     if (out->frame_count >= SCS_MAX_FRAMES) {
         return false;
     }
+    uint8_t loc = (uint8_t)(addr12 & 0xFFu);
+    uint8_t cmd = (uint8_t)(0x60u | ((addr12 >> 8) & 0x0Fu));
     if (has_bus) {
-        scs_build_ext(&out->frames[out->frame_count++], 0xEC, bus, 0x00, 0x00, des, dove, cmd, arg);
+        scs_build_ext(&out->frames[out->frame_count++], 0xEC, bus, 0x00, 0x00, des, loc, cmd, arg);
     } else {
-        scs_build_std(&out->frames[out->frame_count++], des, dove, cmd, arg);
+        scs_build_std(&out->frames[out->frame_count++], des, loc, cmd, arg);
     }
     return true;
 }
@@ -111,7 +112,8 @@ bool translate_who6(const own_frame_t *in, own_to_scs_result_t *out) {
     if (extra > 0 && what != 31 && what != 32) {
         return false;
     }
-    uint8_t dove = 0, bus = 0;
+    uint16_t dove = 0;
+    uint8_t bus = 0;
     bool has_bus = false;
     if (!who6_8_parse_where(in->where, &dove, &has_bus, &bus)) {
         return false;
@@ -120,24 +122,24 @@ bool translate_who6(const own_frame_t *in, own_to_scs_result_t *out) {
         case 0:
         case 31:
         case 32:
-            return who6_8_emit_std_or_bus(out, 0x98, dove, 0x60, 0xA0, has_bus, bus) &&
-                   who6_8_emit_std_or_bus(out, 0xA0, dove, 0x60, 0x01, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x98, dove, 0xA0, has_bus, bus) &&
+                   who6_8_emit_std_or_bus(out, 0xA0, dove, 0x01, has_bus, bus);
         case 1:
-            return who6_8_emit_std_or_bus(out, 0x98, dove, 0x60, 0xA4, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x98, dove, 0xA4, has_bus, bus);
         case 9:
-            return who6_8_emit_std_or_bus(out, 0xB5, dove, 0x60, 0x88, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xB5, dove, 0x88, has_bus, bus);
         case 10:
-            return who6_8_emit_std_or_bus(out, 0x96, dove, 0x60, 0xA4, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x96, dove, 0xA4, has_bus, bus);
         case 11:
-            return who6_8_emit_std_or_bus(out, 0xBD, dove, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, dove, 0xA0, has_bus, bus);
         case 12:
-            return who6_8_emit_std_or_bus(out, 0xBD, dove, 0x60, 0xA4, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, dove, 0xA4, has_bus, bus);
         case 22:
-            return who6_8_emit_std_or_bus(out, 0xB6, dove, 0x60, 0x01, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xB6, dove, 0x01, has_bus, bus);
         case 23:
-            return who6_8_emit_std_or_bus(out, 0x96, dove, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x96, dove, 0xA0, has_bus, bus);
         case 24:
-            return who6_8_emit_std_or_bus(out, 0xB6, dove, 0x60, 0x00, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xB6, dove, 0x00, has_bus, bus);
         default:
             return false;
     }
@@ -347,7 +349,8 @@ bool translate_who8(const own_frame_t *in, own_to_scs_result_t *out) {
     if (extra > 0 && what != 1 && what != 9) {
         return false;
     }
-    uint8_t pe = 0, bus = 0;
+    uint16_t pe = 0;
+    uint8_t bus = 0;
     bool has_bus = false;
     if (!who6_8_parse_where(in->where, &pe, &has_bus, &bus)) {
         return false;
@@ -355,25 +358,25 @@ bool translate_who8(const own_frame_t *in, own_to_scs_result_t *out) {
     switch (what) {
         case 0:
         case 9:
-            return who6_8_emit_std_or_bus(out, 0xB5, pe, 0x60, 0x88, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xB5, pe, 0x88, has_bus, bus);
         case 1:
-            return who6_8_emit_std_or_bus(out, 0x98, pe, 0x60, 0xA0, has_bus, bus) &&
-                   who6_8_emit_std_or_bus(out, 0xA0, pe, 0x60, 0x01, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x98, pe, 0xA0, has_bus, bus) &&
+                   who6_8_emit_std_or_bus(out, 0xA0, pe, 0x01, has_bus, bus);
         case 10:
         case 19:
-            return who6_8_emit_std_or_bus(out, 0x96, pe, 0x60, 0xA4, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x96, pe, 0xA4, has_bus, bus);
         case 11:
-            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0xA0, has_bus, bus);
         case 12:
         case 21:
-            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA4, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0xA4, has_bus, bus);
         case 22:
-            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xBD, pe, 0xA0, has_bus, bus);
         case 20:
         case 23:
-            return who6_8_emit_std_or_bus(out, 0x96, pe, 0x60, 0xA0, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0x96, pe, 0xA0, has_bus, bus);
         case 24:
-            return who6_8_emit_std_or_bus(out, 0xB6, pe, 0x60, 0x00, has_bus, bus);
+            return who6_8_emit_std_or_bus(out, 0xB6, pe, 0x00, has_bus, bus);
         default:
             return false;
     }

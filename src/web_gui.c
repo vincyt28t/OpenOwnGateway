@@ -5,6 +5,7 @@
 #include "web_gui.h"
 #include "web_gui_html.h"
 #include "hometouch_server.h"
+#include "vct_service.h"
 #include "own_server.h"
 #include "cJSON.h"
 
@@ -219,13 +220,8 @@ static void format_frame_ws_json(const own_frame_log_entry_t *e, char *out, size
     }
 }
 
-static void on_own_frame_cb(const own_frame_log_entry_t *entry, void *ctx) {
-    (void)ctx;
-    if (!g_wg_running || !g_wg_mutex_ready || !entry) return;
-    char msg[512];
-    format_frame_ws_json(entry, msg, sizeof(msg));
-    if (!msg[0]) return;
-
+static void ws_broadcast_raw(const char *msg) {
+    if (!g_wg_running || !g_wg_mutex_ready || !msg || !msg[0]) return;
     wg_mutex_lock(&g_wg_mutex);
     for (size_t i = 0; i < WG_MAX_CLIENTS; ++i) {
         wg_client_t *c = &g_wg_clients[i];
@@ -240,6 +236,18 @@ static void on_own_frame_cb(const own_frame_log_entry_t *entry, void *ctx) {
         }
     }
     wg_mutex_unlock(&g_wg_mutex);
+}
+
+void web_gui_notify_vct(void) {
+    ws_broadcast_raw("{\"type\":\"vct_update\"}");
+}
+
+static void on_own_frame_cb(const own_frame_log_entry_t *entry, void *ctx) {
+    (void)ctx;
+    if (!g_wg_running || !g_wg_mutex_ready || !entry) return;
+    char msg[512];
+    format_frame_ws_json(entry, msg, sizeof(msg));
+    ws_broadcast_raw(msg);
 }
 
 static void drop_wg_client(wg_client_t *c) {
@@ -345,6 +353,36 @@ static char *build_config_json(const gateway_config_t *cfg) {
     cJSON_AddStringToObject(ha, "token", cfg->ha.token[0] ? "***" : "");
     cJSON_AddStringToObject(ha, "token_file", cfg->ha.token_file);
     cJSON_AddNumberToObject(ha, "poll_sec", cfg->ha.poll_sec);
+
+    cJSON *mq = cJSON_AddObjectToObject(root, "mqtt");
+    cJSON_AddBoolToObject(mq, "enabled", cfg->mqtt.enabled);
+    cJSON_AddStringToObject(mq, "host", cfg->mqtt.host);
+    cJSON_AddNumberToObject(mq, "port", cfg->mqtt.port ? cfg->mqtt.port : 1883);
+    cJSON_AddStringToObject(mq, "username", cfg->mqtt.username);
+    cJSON_AddStringToObject(mq, "password", cfg->mqtt.password[0] ? "***" : "");
+    cJSON_AddStringToObject(mq, "client_id", cfg->mqtt.client_id);
+    cJSON_AddStringToObject(mq, "topic_prefix", cfg->mqtt.topic_prefix);
+    cJSON_AddStringToObject(mq, "discovery_prefix", cfg->mqtt.discovery_prefix);
+
+    cJSON *vct = cJSON_AddObjectToObject(root, "vct");
+    cJSON_AddBoolToObject(vct, "enabled", cfg->vct.enabled);
+    cJSON_AddNumberToObject(vct, "max_events", (cfg->vct.max_events >= 16 && cfg->vct.max_events <= 1000) ? cfg->vct.max_events : 200);
+    cJSON_AddNumberToObject(vct, "retention_days", cfg->vct.retention_days >= 0 ? cfg->vct.retention_days : 5475);
+    cJSON_AddStringToObject(vct, "db_path", cfg->vct.db_path);
+    cJSON_AddStringToObject(vct, "ha_last_event_entity", cfg->vct.ha_last_event_entity);
+    cJSON *vunits = cJSON_AddArrayToObject(vct, "units");
+    for (size_t i = 0; i < cfg->vct.unit_count; ++i) {
+        const vct_unit_config_t *u = &cfg->vct.units[i];
+        cJSON *uo = cJSON_CreateObject();
+        cJSON_AddNumberToObject(uo, "address", u->address);
+        cJSON_AddStringToObject(uo, "name", u->name);
+        cJSON_AddStringToObject(uo, "kind", u->kind);
+        cJSON_AddStringToObject(uo, "cmd_mode", u->cmd_mode[0] ? u->cmd_mode : "lock");
+        cJSON_AddBoolToObject(uo, "has_lock", u->has_lock);
+        cJSON_AddStringToObject(uo, "ha_entity", u->ha_entity);
+        cJSON_AddStringToObject(uo, "ha_lock_entity", u->ha_lock_entity);
+        cJSON_AddItemToArray(vunits, uo);
+    }
 
     cJSON *ht = cJSON_AddObjectToObject(root, "hometouch");
     cJSON_AddBoolToObject(ht, "enabled", cfg->ht.enabled);
@@ -500,6 +538,60 @@ static bool apply_and_save_config_json(gateway_config_t *cfg, const char *body, 
         json_str(ha, "token_file", next_p->ha.token_file, sizeof(next_p->ha.token_file));
         const cJSON *ps = cJSON_GetObjectItemCaseSensitive(ha, "poll_sec");
         if (cJSON_IsNumber(ps) && ps->valueint > 0) next_p->ha.poll_sec = ps->valueint;
+    }
+    const cJSON *mq = cJSON_GetObjectItemCaseSensitive(root, "mqtt");
+    if (mq) {
+        const cJSON *men = cJSON_GetObjectItemCaseSensitive(mq, "enabled");
+        if (cJSON_IsBool(men)) next_p->mqtt.enabled = cJSON_IsTrue(men);
+        json_str(mq, "host", next_p->mqtt.host, sizeof(next_p->mqtt.host));
+        const cJSON *mp = cJSON_GetObjectItemCaseSensitive(mq, "port");
+        if (cJSON_IsNumber(mp) && mp->valueint > 0 && mp->valueint <= 65535) next_p->mqtt.port = (uint16_t)mp->valueint;
+        json_str(mq, "username", next_p->mqtt.username, sizeof(next_p->mqtt.username));
+        json_secret(mq, "password", next_p->mqtt.password, sizeof(next_p->mqtt.password));
+        json_str(mq, "client_id", next_p->mqtt.client_id, sizeof(next_p->mqtt.client_id));
+        json_str(mq, "topic_prefix", next_p->mqtt.topic_prefix, sizeof(next_p->mqtt.topic_prefix));
+        json_str(mq, "discovery_prefix", next_p->mqtt.discovery_prefix, sizeof(next_p->mqtt.discovery_prefix));
+    }
+    const cJSON *vct = cJSON_GetObjectItemCaseSensitive(root, "vct");
+    if (vct) {
+        const cJSON *ven = cJSON_GetObjectItemCaseSensitive(vct, "enabled");
+        if (cJSON_IsBool(ven)) next_p->vct.enabled = cJSON_IsTrue(ven);
+        const cJSON *vme = cJSON_GetObjectItemCaseSensitive(vct, "max_events");
+        if (cJSON_IsNumber(vme)) {
+            int mv = vme->valueint;
+            if (mv < 16) mv = 16;
+            if (mv > 1000) mv = 1000;
+            next_p->vct.max_events = mv;
+        }
+        const cJSON *vrd = cJSON_GetObjectItemCaseSensitive(vct, "retention_days");
+        if (cJSON_IsNumber(vrd)) {
+            next_p->vct.retention_days = vrd->valueint < 0 ? 0 : vrd->valueint;
+        }
+        json_str(vct, "db_path", next_p->vct.db_path, sizeof(next_p->vct.db_path));
+        json_str(vct, "ha_last_event_entity", next_p->vct.ha_last_event_entity, sizeof(next_p->vct.ha_last_event_entity));
+        const cJSON *vunits = cJSON_GetObjectItemCaseSensitive(vct, "units");
+        if (cJSON_IsArray(vunits)) {
+            next_p->vct.unit_count = 0;
+            const cJSON *it = NULL;
+            cJSON_ArrayForEach(it, vunits) {
+                if (next_p->vct.unit_count >= CFG_MAX_VCT_UNITS) break;
+                vct_unit_config_t *u = &next_p->vct.units[next_p->vct.unit_count++];
+                memset(u, 0, sizeof(*u));
+                const cJSON *ad = cJSON_GetObjectItemCaseSensitive(it, "address");
+                u->address = cJSON_IsNumber(ad) ? ad->valueint : 0;
+                if (u->address < 0) u->address = 0;
+                if (u->address > 4095) u->address = 4095;
+                json_str(it, "name", u->name, sizeof(u->name));
+                json_str(it, "kind", u->kind, sizeof(u->kind));
+                if (!u->kind[0]) snprintf(u->kind, sizeof(u->kind), "%s", (u->address >= 4000) ? "pe" : "pi");
+                json_str(it, "cmd_mode", u->cmd_mode, sizeof(u->cmd_mode));
+                if (!u->cmd_mode[0]) snprintf(u->cmd_mode, sizeof(u->cmd_mode), "lock");
+                const cJSON *hl = cJSON_GetObjectItemCaseSensitive(it, "has_lock");
+                u->has_lock = cJSON_IsBool(hl) && cJSON_IsTrue(hl);
+                json_str(it, "ha_entity", u->ha_entity, sizeof(u->ha_entity));
+                json_str(it, "ha_lock_entity", u->ha_lock_entity, sizeof(u->ha_lock_entity));
+            }
+        }
     }
     const cJSON *ht = cJSON_GetObjectItemCaseSensitive(root, "hometouch");
     if (ht) {
@@ -894,6 +986,73 @@ static void handle_http_request(wg_client_t *c, const char *method, const char *
         cJSON_Delete(j);
         send_http_json(c->fd, ok ? 200 : 400, ok ? "OK" : "Bad Request",
                        ok ? "{\"ok\":true}" : "{\"ok\":false}");
+        drop_wg_client(c);
+        return;
+    }
+
+    if (strcmp(method, "GET") == 0 && (strcmp(path, "/api/vct") == 0 || strncmp(path, "/api/vct?", 9) == 0)) {
+        int limit = 0, offset = 0, unit_filter = -1;
+        int64_t from_ms = 0, to_ms = 0;
+        char type_filter[32] = {0};
+        const char *q = strchr(path, '?');
+        if (q) {
+            q++;
+            while (*q) {
+                const char *amp = strchr(q, '&');
+                size_t kvl = amp ? (size_t)(amp - q) : strlen(q);
+                char kv[96];
+                if (kvl >= sizeof(kv)) kvl = sizeof(kv) - 1;
+                memcpy(kv, q, kvl);
+                kv[kvl] = '\0';
+                char *eq = strchr(kv, '=');
+                if (eq) {
+                    *eq++ = '\0';
+                    if (strcmp(kv, "limit") == 0) limit = (int)strtol(eq, NULL, 10);
+                    else if (strcmp(kv, "offset") == 0) offset = (int)strtol(eq, NULL, 10);
+                    else if (strcmp(kv, "type") == 0) snprintf(type_filter, sizeof(type_filter), "%s", eq);
+                    else if (strcmp(kv, "unit") == 0 && *eq) unit_filter = (int)strtol(eq, NULL, 10);
+                    else if (strcmp(kv, "from_ms") == 0) from_ms = (int64_t)strtoll(eq, NULL, 10);
+                    else if (strcmp(kv, "to_ms") == 0) to_ms = (int64_t)strtoll(eq, NULL, 10);
+                }
+                if (!amp) break;
+                q = amp + 1;
+            }
+        }
+        char *out = vct_service_get_state_json(limit, offset, type_filter, unit_filter, from_ms, to_ms);
+        send_http_json(c->fd, 200, "OK", out ? out : "{\"enabled\":false,\"units\":[],\"events\":[]}");
+        free(out);
+        drop_wg_client(c);
+        return;
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/api/vct/clear") == 0) {
+        vct_service_clear_log();
+        send_http_json(c->fd, 200, "OK", "{\"ok\":true}");
+        drop_wg_client(c);
+        return;
+    }
+
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/api/vct/open_lock") == 0) {
+        cJSON *j = cJSON_Parse(body);
+        const cJSON *ad = j ? cJSON_GetObjectItemCaseSensitive(j, "address") : NULL;
+        int addr12 = cJSON_IsNumber(ad) ? (int)ad->valuedouble : -1;
+        cJSON_Delete(j);
+        char press_cmd[32], rel_cmd[32];
+        bool ok = false;
+        if (vct_service_get_lock_cmds(addr12, press_cmd, sizeof(press_cmd), rel_cmd, sizeof(rel_cmd))) {
+            ok = own_server_inject_own(press_cmd);
+            if (ok) {
+#ifdef _WIN32
+                Sleep(350);
+#else
+                struct timespec ts = {0, 350000000L};
+                nanosleep(&ts, NULL);
+#endif
+                ok = own_server_inject_own(rel_cmd);
+            }
+        }
+        send_http_json(c->fd, ok ? 200 : 400, ok ? "OK" : "Bad Request",
+                       ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"unit not configured with has_lock:true or vct disabled\"}");
         drop_wg_client(c);
         return;
     }

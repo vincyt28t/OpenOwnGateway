@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #endif
 #include "hometouch_server.h"
+#include "vct_service.h"
 #include "own_protocol.h"
 #include "own_server.h"
 #include "cJSON.h"
@@ -488,9 +489,15 @@ static bool parse_scs_temp(const char *s, double *out) {
 }
 
 void hometouch_on_own_event(const char *own_frame) {
-    if (!g_running || !g_cfg || !own_frame) return;
+    if (!own_frame) return;
     own_frame_t parsed;
     if (!own_parse_frame(own_frame, &parsed)) return;
+
+    if (parsed.who == 6 || parsed.who == 8) {
+        vct_service_on_own_event(&parsed, own_frame);
+        return;
+    }
+    if (!g_running || !g_cfg) return;
 
     int what_val = (parsed.what[0] != '\0') ? (int)strtol(parsed.what, NULL, 10) : -1;
     bool is_cmd = (parsed.type == OWN_TYPE_CMD);
@@ -3559,4 +3566,29 @@ char *hometouch_ha_fetch_states_json(void) {
     char *res = cJSON_PrintUnformatted(out);
     cJSON_Delete(out);
     return res;
+}
+
+/* =========================================================================
+ * Home Assistant REST state push helper (used by vct_service fallback)
+ * ========================================================================= */
+void hometouch_ha_push_state(const char *entity_id, const char *state,
+                             const char *friendly_name, const char *detail,
+                             int src_addr, int dst_addr, int64_t ts_ms) {
+    if (!g_cfg || !g_cfg->ha.url[0] || !entity_id || !entity_id[0]) return;
+    char path[160];
+    snprintf(path, sizeof(path), "/api/states/%s", entity_id);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "state", state ? state : "unknown");
+    cJSON *attrs = cJSON_AddObjectToObject(root, "attributes");
+    if (friendly_name && friendly_name[0]) cJSON_AddStringToObject(attrs, "friendly_name", friendly_name);
+    if (detail && detail[0]) cJSON_AddStringToObject(attrs, "detail", detail);
+    if (src_addr >= 0) cJSON_AddNumberToObject(attrs, "src_address", src_addr);
+    if (dst_addr >= 0) cJSON_AddNumberToObject(attrs, "dst_address", dst_addr);
+    cJSON_AddNumberToObject(attrs, "timestamp_ms", (double)ts_ms);
+    char *body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (body) {
+        ha_post_async(path, body);
+        free(body);
+    }
 }

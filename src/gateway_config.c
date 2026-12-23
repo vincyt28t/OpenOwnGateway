@@ -60,7 +60,15 @@ void gateway_config_init_defaults(gateway_config_t *cfg) {
     safe_copy(cfg->ht.plant_name, sizeof(cfg->ht.plant_name), "Home");
     cfg->ht.mdns = true;
     cfg->ha.poll_sec = 2;
+    cfg->mqtt.enabled = false;
+    cfg->mqtt.port = 1883;
+    safe_copy(cfg->mqtt.client_id, sizeof(cfg->mqtt.client_id), "openowngateway");
+    safe_copy(cfg->mqtt.topic_prefix, sizeof(cfg->mqtt.topic_prefix), "openowngateway");
+    safe_copy(cfg->mqtt.discovery_prefix, sizeof(cfg->mqtt.discovery_prefix), "homeassistant");
     safe_copy(cfg->ht.alarm.name, sizeof(cfg->ht.alarm.name), "Alarm");
+    cfg->vct.enabled = false;
+    cfg->vct.max_events = 200;
+    cfg->vct.retention_days = 5475; /* 15 years */
 }
 
 static void strip_comment_and_trim(char *line) {
@@ -136,7 +144,10 @@ typedef enum {
     SEC_HT_ALARM,
     SEC_HT_ALARM_CU,
     SEC_HT_ALARM_PARTS,
-    SEC_HT_ALARM_SENSORS
+    SEC_HT_ALARM_SENSORS,
+    SEC_VCT,
+    SEC_VCT_UNITS,
+    SEC_MQTT
 } yaml_section_t;
 
 static void init_device_defaults(ht_device_t *d, int floor_idx, int room_idx) {
@@ -180,6 +191,7 @@ bool gateway_config_load_yaml(gateway_config_t *cfg, const char *path, char *err
     int scene_indent = -1;
     int alarm_indent = -1;
     int alarm_sub_indent = -1;
+    int vct_units_indent = -1;
 
     char line[512];
     int lineno = 0;
@@ -215,6 +227,14 @@ bool gateway_config_load_yaml(gateway_config_t *cfg, const char *path, char *err
                 }
                 if (strcmp(k, "hometouch") == 0 && v[0] == '\0') {
                     sec = SEC_HOMETOUCH;
+                    continue;
+                }
+                if (strcmp(k, "vct") == 0 && v[0] == '\0') {
+                    sec = SEC_VCT;
+                    continue;
+                }
+                if (strcmp(k, "mqtt") == 0 && v[0] == '\0') {
+                    sec = SEC_MQTT;
                     continue;
                 }
             }
@@ -275,6 +295,83 @@ bool gateway_config_load_yaml(gateway_config_t *cfg, const char *path, char *err
             else if (strcmp(k, "token") == 0) safe_copy(cfg->ha.token, sizeof(cfg->ha.token), v);
             else if (strcmp(k, "token_file") == 0) safe_copy(cfg->ha.token_file, sizeof(cfg->ha.token_file), v);
             else if (strcmp(k, "poll_sec") == 0) cfg->ha.poll_sec = (int)strtol(v, NULL, 10);
+            continue;
+        }
+
+        if (sec == SEC_MQTT) {
+            char *k, *v;
+            if (!split_kv(p, &k, &v)) {
+                if (err_buf) snprintf(err_buf, err_cap, "YAML syntax error at line %d", lineno);
+                fclose(fp);
+                return false;
+            }
+            if (strcmp(k, "enabled") == 0) parse_bool_val(v, &cfg->mqtt.enabled);
+            else if (strcmp(k, "host") == 0) safe_copy(cfg->mqtt.host, sizeof(cfg->mqtt.host), v);
+            else if (strcmp(k, "port") == 0) cfg->mqtt.port = (uint16_t)strtol(v, NULL, 10);
+            else if (strcmp(k, "username") == 0) safe_copy(cfg->mqtt.username, sizeof(cfg->mqtt.username), v);
+            else if (strcmp(k, "password") == 0) safe_copy(cfg->mqtt.password, sizeof(cfg->mqtt.password), v);
+            else if (strcmp(k, "client_id") == 0) safe_copy(cfg->mqtt.client_id, sizeof(cfg->mqtt.client_id), v);
+            else if (strcmp(k, "topic_prefix") == 0) safe_copy(cfg->mqtt.topic_prefix, sizeof(cfg->mqtt.topic_prefix), v);
+            else if (strcmp(k, "discovery_prefix") == 0) safe_copy(cfg->mqtt.discovery_prefix, sizeof(cfg->mqtt.discovery_prefix), v);
+            continue;
+        }
+
+        if (sec == SEC_VCT || sec == SEC_VCT_UNITS) {
+            if (sec == SEC_VCT_UNITS && (is_item ? (indent < vct_units_indent) : (indent <= vct_units_indent))) {
+                sec = SEC_VCT;
+            }
+            if (is_item && sec == SEC_VCT_UNITS) {
+                if (cfg->vct.unit_count >= CFG_MAX_VCT_UNITS) {
+                    if (err_buf) snprintf(err_buf, err_cap, "Too many vct units (max %d)", CFG_MAX_VCT_UNITS);
+                    fclose(fp);
+                    return false;
+                }
+                vct_unit_config_t *u = &cfg->vct.units[cfg->vct.unit_count++];
+                memset(u, 0, sizeof(*u));
+                u->address = -1;
+                safe_copy(u->kind, sizeof(u->kind), "pi");
+                if (*p == '\0') continue;
+            }
+            char *k, *v;
+            if (!split_kv(p, &k, &v)) {
+                if (err_buf) snprintf(err_buf, err_cap, "YAML syntax error at line %d", lineno);
+                fclose(fp);
+                return false;
+            }
+            if (sec == SEC_VCT) {
+                if (strcmp(k, "units") == 0 && v[0] == '\0') {
+                    sec = SEC_VCT_UNITS;
+                    vct_units_indent = indent;
+                } else if (strcmp(k, "enabled") == 0) {
+                    parse_bool_val(v, &cfg->vct.enabled);
+                } else if (strcmp(k, "max_events") == 0) {
+                    int mv = (int)strtol(v, NULL, 10);
+                    if (mv < 16) mv = 16;
+                    if (mv > 1000) mv = 1000;
+                    cfg->vct.max_events = mv;
+                } else if (strcmp(k, "retention_days") == 0) {
+                    int rd = (int)strtol(v, NULL, 10);
+                    if (rd < 0) rd = 0;
+                    cfg->vct.retention_days = rd;
+                } else if (strcmp(k, "db_path") == 0) {
+                    safe_copy(cfg->vct.db_path, sizeof(cfg->vct.db_path), v);
+                } else if (strcmp(k, "ha_last_event_entity") == 0) {
+                    safe_copy(cfg->vct.ha_last_event_entity, sizeof(cfg->vct.ha_last_event_entity), v);
+                }
+            } else if (cfg->vct.unit_count > 0) {
+                vct_unit_config_t *u = &cfg->vct.units[cfg->vct.unit_count - 1];
+                if (strcmp(k, "address") == 0) {
+                    u->address = (int)strtol(v, NULL, 10);
+                    if (u->address >= 4000 && strcmp(u->kind, "pi") == 0) {
+                        safe_copy(u->kind, sizeof(u->kind), "pe");
+                    }
+                } else if (strcmp(k, "name") == 0) safe_copy(u->name, sizeof(u->name), v);
+                else if (strcmp(k, "kind") == 0) safe_copy(u->kind, sizeof(u->kind), v);
+                else if (strcmp(k, "cmd_mode") == 0) safe_copy(u->cmd_mode, sizeof(u->cmd_mode), v);
+                else if (strcmp(k, "has_lock") == 0) parse_bool_val(v, &u->has_lock);
+                else if (strcmp(k, "ha_entity") == 0) safe_copy(u->ha_entity, sizeof(u->ha_entity), v);
+                else if (strcmp(k, "ha_lock_entity") == 0) safe_copy(u->ha_lock_entity, sizeof(u->ha_lock_entity), v);
+            }
             continue;
         }
 
@@ -600,6 +697,46 @@ bool gateway_config_save_yaml(const gateway_config_t *cfg, const char *path, cha
             fprintf(fp, "  token_file: "); yaml_write_quoted(fp, cfg->ha.token_file); fprintf(fp, "\n");
         }
         fprintf(fp, "  poll_sec: %d\n\n", cfg->ha.poll_sec > 0 ? cfg->ha.poll_sec : 2);
+    }
+
+    if (cfg->mqtt.enabled || cfg->mqtt.host[0]) {
+        fprintf(fp, "mqtt:\n");
+        fprintf(fp, "  enabled: %s\n", cfg->mqtt.enabled ? "true" : "false");
+        if (cfg->mqtt.host[0]) { fprintf(fp, "  host: "); yaml_write_quoted(fp, cfg->mqtt.host); fprintf(fp, "\n"); }
+        fprintf(fp, "  port: %u\n", (unsigned)(cfg->mqtt.port ? cfg->mqtt.port : 1883));
+        if (cfg->mqtt.username[0]) { fprintf(fp, "  username: "); yaml_write_quoted(fp, cfg->mqtt.username); fprintf(fp, "\n"); }
+        if (cfg->mqtt.password[0]) { fprintf(fp, "  password: "); yaml_write_quoted(fp, cfg->mqtt.password); fprintf(fp, "\n"); }
+        if (cfg->mqtt.client_id[0]) { fprintf(fp, "  client_id: "); yaml_write_quoted(fp, cfg->mqtt.client_id); fprintf(fp, "\n"); }
+        if (cfg->mqtt.topic_prefix[0]) { fprintf(fp, "  topic_prefix: "); yaml_write_quoted(fp, cfg->mqtt.topic_prefix); fprintf(fp, "\n"); }
+        if (cfg->mqtt.discovery_prefix[0]) { fprintf(fp, "  discovery_prefix: "); yaml_write_quoted(fp, cfg->mqtt.discovery_prefix); fprintf(fp, "\n"); }
+        fprintf(fp, "\n");
+    }
+
+    if (cfg->vct.enabled || cfg->vct.unit_count > 0 || cfg->vct.ha_last_event_entity[0] || cfg->vct.db_path[0]) {
+        fprintf(fp, "vct:\n");
+        fprintf(fp, "  enabled: %s\n", cfg->vct.enabled ? "true" : "false");
+        fprintf(fp, "  max_events: %d\n", (cfg->vct.max_events >= 16 && cfg->vct.max_events <= 1000) ? cfg->vct.max_events : 200);
+        fprintf(fp, "  retention_days: %d\n", cfg->vct.retention_days >= 0 ? cfg->vct.retention_days : 5475);
+        if (cfg->vct.db_path[0]) {
+            fprintf(fp, "  db_path: "); yaml_write_quoted(fp, cfg->vct.db_path); fprintf(fp, "\n");
+        }
+        if (cfg->vct.ha_last_event_entity[0]) {
+            fprintf(fp, "  ha_last_event_entity: "); yaml_write_quoted(fp, cfg->vct.ha_last_event_entity); fprintf(fp, "\n");
+        }
+        if (cfg->vct.unit_count > 0) {
+            fprintf(fp, "  units:\n");
+            for (size_t i = 0; i < cfg->vct.unit_count; ++i) {
+                const vct_unit_config_t *u = &cfg->vct.units[i];
+                fprintf(fp, "    - address: %d\n", u->address);
+                if (u->name[0]) { fprintf(fp, "      name: "); yaml_write_quoted(fp, u->name); fprintf(fp, "\n"); }
+                if (u->kind[0]) { fprintf(fp, "      kind: "); yaml_write_quoted(fp, u->kind); fprintf(fp, "\n"); }
+                if (u->cmd_mode[0]) { fprintf(fp, "      cmd_mode: "); yaml_write_quoted(fp, u->cmd_mode); fprintf(fp, "\n"); }
+                if (u->has_lock) fprintf(fp, "      has_lock: true\n");
+                if (u->ha_entity[0]) { fprintf(fp, "      ha_entity: "); yaml_write_quoted(fp, u->ha_entity); fprintf(fp, "\n"); }
+                if (u->ha_lock_entity[0]) { fprintf(fp, "      ha_lock_entity: "); yaml_write_quoted(fp, u->ha_lock_entity); fprintf(fp, "\n"); }
+            }
+        }
+        fprintf(fp, "\n");
     }
 
     fprintf(fp, "hometouch:\n");
