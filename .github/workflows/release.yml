@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc make libssl-dev python3
+        run: sudo apt-get update && sudo apt-get install -y gcc make libssl-dev libsqlite3-dev python3
       - name: Build & run tests
         run: make -B all test asan
       - name: Upload Linux amd64 binary
@@ -42,6 +42,7 @@ jobs:
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-sqlite3
             make
       - name: Build Windows binary
         shell: msys2 {0}
