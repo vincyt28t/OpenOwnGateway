@@ -306,6 +306,8 @@ Nel tuo client OpenWebNet (es. integrazione `myhome` / `openwebnet` su Home Assi
 
 ## 9. Intercom / Videocitofonia (`vct:`), Database SQLite & MQTT Discovery (`mqtt:`)
 
+> **⚠️ Avviso Privacy & Disclaimer:** Il bus SCS 2-fili è un mezzo condiviso: l'interfaccia Intercom (`WHO=6/8`) riceve tecnicamente la segnalazione di **tutte le chiamate in transito sul segmento di bus** a cui è collegata. L'autore **non si assume alcuna responsabilità** per usi impropri, monitoraggi non autorizzati o violazioni della privacy. Si chiede esplicitamente di **non configurare, registrare o monitorare posti interni (`PI`) che non appartengano a sé stessi** (in particolare in contesti condominiali/condivisi).
+
 Aggiunto nella **v1.0.4**, il modulo opzionale `vct:` gestisce la **segnalazione e gli attuatori** della videocitofonia SCS `WHO=6/8` (chiamate da posti esterni, intercom tra piani, apertura serratura, ciclica telecamere e attuatori `WHO=6` standalone — *non trasporta flussi audio/video*).
 
 ### A cosa serve MQTT (Mosquitto broker)
