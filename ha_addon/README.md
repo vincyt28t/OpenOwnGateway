@@ -15,6 +15,8 @@ Official **OpenOwnGateway** repository add-on to run the OpenWebNet ↔ SCSGate 
 
 ## Intercom (`WHO=6/8`), SQLite Archive & MQTT Discovery (v1.0.4)
 
+> **Hardware Warning (`F422`):** Never directly wire/couple the **SCS Automation** bus and the **SCS Video Door Entry (A/V)** bus together. Always use a properly configured **BTicino `F422`** interface to bridge them.
+>
 > **Privacy & Disclaimer:** On shared 2-wire SCS buses, the Intercom interface sees all `WHO=6/8` call signaling on that segment. The author assumes no responsibility for improper use or unauthorized monitoring; **do not configure or log internal units (`PI`) that do not belong to you.**
 
 - Enable **`vct:`** (via `config.yaml` or **Web GUI → Full Configuration → Intercom**) to track calls, intercom sessions, lock openings, camera switching, and standalone `WHO=6` actuators (`kind: actuator`, `cmd_mode: lock` `10/23` or `aux` `12/11`).

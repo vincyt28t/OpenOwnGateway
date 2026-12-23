@@ -178,6 +178,8 @@ Copia [`examples/gateway.example.yaml`](examples/gateway.example.yaml) in `confi
 | `topic_prefix` / `discovery_prefix` | `"openowngateway"` / `"homeassistant"` | Prefisso topic stato/comandi e prefisso HA Discovery. |
 
 ### `vct` *(opzionale — v1.0.4 Intercom / Videocitofonia)*
+> **⚠️ Avviso Hardware (`F422`):** I bus **SCS Automazione** e **SCS Videocitofonia (A/V)** **non vanno mai collegati/accoppiati direttamente tra loro**. Per metterli in comunicazione è obbligatorio utilizzare un'interfaccia **BTicino `F422`** opportunamente configurata.
+>
 > **⚠️ Avviso Privacy & Disclaimer:** Sui bus SCS 2-fili condivisi l'interfaccia Intercom riceve tecnicamente la segnalazione di tutte le chiamate `WHO=6/8` in transito su quel segmento. L'autore non si assume alcuna responsabilità per usi impropri o monitoraggi non autorizzati: **non configurare o registrare posti interni (`PI`) che non appartengano a sé stessi.**
 
 | Campo | Default | Descrizione |

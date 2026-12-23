@@ -306,6 +306,8 @@ In your OpenWebNet client (e.g., Home Assistant `myhome` / `openwebnet` integrat
 
 ## 9. Intercom / Videocitofonia (`vct:`), SQLite Archive & MQTT Discovery (`mqtt:`)
 
+> **⚠️ Hardware Warning (`F422`):** The **SCS Automation** bus and the **SCS Video Door Entry (A/V)** bus must **never be directly wired or coupled together**. Always use a properly configured **BTicino `F422`** interface to bridge them.
+>
 > **⚠️ Privacy Notice & Disclaimer:** The 2-wire SCS bus is a shared broadcast medium: the Intercom interface (`WHO=6/8`) technically observes signaling for **all calls traversing the bus segment** it is connected to. The author **assumes no responsibility** for improper use, unauthorized monitoring, or privacy violations. Please **do not configure, log, or monitor internal units (`PI`) that do not belong to you** (especially in shared/multi-apartment buildings).
 
 Added in **v1.0.4**, the optional `vct:` module tracks SCS `WHO=6/8` video door entry **signaling and actuators** (calls, intercom between internal units, lock openings, camera cycling, and standalone `WHO=6` relays — *no A/V media stream*).
